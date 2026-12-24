@@ -223,3 +223,19 @@ describe('MonitorSession — stopped while still starting', () => {
     connect.mockRestore();
   });
 });
+
+describe('MonitorSession — low battery', () => {
+  it('tells connected listeners when it happens, and later ones on joining', async () => {
+    const send = jest.spyOn(SignalingClient.prototype, 'sendSignal').mockImplementation(() => {});
+    const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, fakeStore());
+    seedLocalStream(session, []);
+    await handlePeerJoined(session, 'device-1');
+
+    session.setLowBattery(14);
+    await handlePeerJoined(session, 'device-2');
+
+    expect(send).toHaveBeenCalledWith({ lowBattery: 14 }, 'device-1');
+    expect(send).toHaveBeenCalledWith({ lowBattery: 14 }, 'device-2');
+    send.mockRestore();
+  });
+});

@@ -41,3 +41,12 @@ export async function fireConnectionLostAlert(monitorLabel: string): Promise<voi
     trigger: null,
   });
 }
+
+/** Warns that the Monitor will stop soon unless someone plugs it in. */
+export async function fireLowBatteryAlert(monitorLabel: string, percent: number): Promise<void> {
+  Vibration.vibrate(1000);
+  await Notifications.scheduleNotificationAsync({
+    content: { title: 'Monitor battery low', body: `${monitorLabel}: ${percent}% left, plug it in`, sound: true },
+    trigger: null,
+  });
+}

@@ -86,6 +86,8 @@ export class MonitorSession {
   private codeExpiresAt: number | null = null;
   private inviteTimer: ReturnType<typeof setTimeout> | null = null;
   private currentName = '';
+  /** Percentage while this device is low on power and not charging, else null. */
+  private lowBatteryPercent: number | null = null;
   /** Whether the *Monitor's own screen* should display `currentCode` — false when the currently-live code was armed on behalf of a remote Parent's invite request, so only that Parent's screen shows it. Independent of `inviteMode`/`remoteHolders`, which track authorization, not display. */
   private localShouldShowCode = false;
   /** The raw local NoiseGate's own open/closed verdict — recorded separately from the track's actual `enabled` state so a Listen override can win over it. See `setGateOpen`/`applyTrackEnabled`. */
@@ -171,6 +173,14 @@ export class MonitorSession {
     this.events.onMonitorNameChange?.(name);
     for (const deviceId of this.peers.keys()) {
       this.signaling.sendSignal({ monitorName: name }, deviceId);
+    }
+  }
+
+  /** Tells every Parent, including ones that join later, that this device is about to run out of power (or, with null, no longer is). */
+  setLowBattery(percent: number | null): void {
+    this.lowBatteryPercent = percent;
+    for (const deviceId of this.peers.keys()) {
+      this.signaling.sendSignal({ lowBattery: percent }, deviceId);
     }
   }
 
@@ -296,6 +306,8 @@ export class MonitorSession {
       await this.store.authorizeListener(deviceId);
     }
     this.signaling.sendSignal({ monitorName: this.currentName }, deviceId);
+    // Sent even when null, to clear a warning left over from before this Monitor restarted.
+    this.signaling.sendSignal({ lowBattery: this.lowBatteryPercent }, deviceId);
     // A join always starts a new connection: the Parent discards its own on
     // any offer, so renegotiating an existing one could never complete DTLS.
     this.teardownPeer(deviceId);

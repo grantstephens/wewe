@@ -6,6 +6,7 @@ import {
   IceCandidateQueue,
   isCandidateSignal,
   isInviteCodeSignal,
+  isLowBatterySignal,
   isMonitorNameSignal,
   isRejectedSignal,
   isSdpSignal,
@@ -43,6 +44,8 @@ export interface ParentSessionEvents {
   onInviteCode?: (code: string | null) => void;
   /** Fires once, as soon as the Monitor first tells this Parent its display name (right after being accepted), and again every time the Monitor's name changes — from its own screen or any connected Parent's rename request, this Parent's own included. */
   onMonitorNameChanged?: (name: string) => void;
+  /** Fires with the Monitor's battery percentage while it is low and draining, and with null once it is not. */
+  onLowBattery?: (percent: number | null) => void;
 }
 
 /**
@@ -233,6 +236,10 @@ export class ParentSession {
     }
     if (isInviteCodeSignal(payload)) {
       this.events.onInviteCode?.(payload.inviteCode);
+      return;
+    }
+    if (isLowBatterySignal(payload)) {
+      this.events.onLowBattery?.(payload.lowBattery);
       return;
     }
     if (isMonitorNameSignal(payload)) {

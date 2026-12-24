@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Chip, Dialog, IconButton, Portal, ProgressBar, Surface, Text, TextInput, useTheme } from 'react-native-paper';
 import QRCode from 'react-native-qrcode-svg';
+import { BatteryState, usePowerState } from 'expo-battery';
 
 import { NoiseGate } from '../domain/noiseGate';
 import { pairingUri } from '../domain/pairing';
@@ -24,6 +25,9 @@ function levelToFraction(levelDb: number): number {
   return Math.max(0, Math.min(1, (levelDb - METER_FLOOR_DB) / -METER_FLOOR_DB));
 }
 
+/** Battery fraction at or below which Parents are warned, while discharging. */
+const LOW_BATTERY_LEVEL = 0.2;
+
 /**
  * Monitor turns this device into the "I have the microphone" side:
  * displays a pairing code as a QR code for AddMonitor to scan, advertises
@@ -43,6 +47,12 @@ export function MonitorScreen({ navigation }: Props) {
   const theme = useTheme();
   const { store } = useWewe();
   const { levelDb, isReady, isRecording } = useMicLevel();
+  // Level is -1 until known. Android only updates it on crossing its own low and okay thresholds.
+  const { batteryLevel, batteryState } = usePowerState();
+  const lowBatteryPercent =
+    batteryState === BatteryState.UNPLUGGED && batteryLevel >= 0 && batteryLevel <= LOW_BATTERY_LEVEL
+      ? Math.round(batteryLevel * 100)
+      : null;
 
   // undefined: relayUrl hasn't resolved yet — kept distinguishable from an
   // empty/unset value (which falls back to the default below) so this
@@ -97,6 +107,11 @@ export function MonitorScreen({ navigation }: Props) {
       stopForegroundSession().catch(() => {});
     };
   }, [relayUrl, store]);
+
+  // After the session effect, so a new session is told too.
+  React.useEffect(() => {
+    sessionRef.current?.setLowBattery(lowBatteryPercent);
+  }, [lowBatteryPercent, relayUrl]);
 
   // mDNS re-publishes under the current code each time it rotates — separate
   // from the session effect above since inviteCode changes many times over

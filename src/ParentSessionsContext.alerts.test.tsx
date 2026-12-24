@@ -23,10 +23,12 @@ jest.mock('./platform/foregroundService', () => ({
 }));
 
 const mockRequestAlertPermissions = jest.fn().mockResolvedValue(true);
+const mockFireLowBatteryAlert = jest.fn().mockResolvedValue(undefined);
 jest.mock('./platform/alerts', () => ({
   fireConnectionLostAlert: jest.fn().mockResolvedValue(undefined),
   fireCryAlert: jest.fn().mockResolvedValue(undefined),
   requestAlertPermissions: () => mockRequestAlertPermissions(),
+  fireLowBatteryAlert: (...args: unknown[]) => mockFireLowBatteryAlert(...args),
 }));
 
 jest.mock('./platform/sounds', () => ({
@@ -107,5 +109,16 @@ describe('ParentSessionsProvider — alerting', () => {
     await flush();
 
     expect(sessions!.states.get('monitor-1')!.rejected).toBeNull();
+  });
+
+  it('warns once per low-battery episode, however often the monitor repeats it', async () => {
+    await renderProvider();
+    await act(async () => capturedEvents.onLowBattery!(15));
+    await act(async () => capturedEvents.onLowBattery!(15));
+    expect(mockFireLowBatteryAlert.mock.calls).toEqual([['Nursery', 15]]);
+
+    await act(async () => capturedEvents.onLowBattery!(null));
+    await act(async () => capturedEvents.onLowBattery!(12));
+    expect(mockFireLowBatteryAlert).toHaveBeenCalledTimes(2);
   });
 });

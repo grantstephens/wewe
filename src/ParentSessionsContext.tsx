@@ -8,7 +8,7 @@ import { shouldFireDisconnectBeep } from './domain/disconnectBeep';
 import type { ActivityEvent } from './domain/activityLog';
 import { DEFAULT_SIGNALING_SERVER_URL, SETTINGS_KEYS, type PairedMonitor } from './domain/store';
 import { formatTimestamp } from './domain/timestamp';
-import { fireConnectionLostAlert, fireCryAlert, requestAlertPermissions } from './platform/alerts';
+import { fireConnectionLostAlert, fireCryAlert, fireLowBatteryAlert, requestAlertPermissions } from './platform/alerts';
 import { AndroidForegroundServiceType, startForegroundSession, stopForegroundSession } from './platform/foregroundService';
 import { playBeep } from './platform/sounds';
 import { useWewe } from './WeweContext';
@@ -44,6 +44,8 @@ export interface ParentSessionState {
   inviteCode: string | null;
   /** The Monitor's current display name, or null until its first `monitorName` signal arrives. */
   monitorName: string | null;
+  /** The Monitor's battery percentage while it is low and draining, else null. */
+  lowBatteryPercent: number | null;
   /** True while this Parent has an active Listen request open (see Parent.tsx's Listen button). Local UI state only — not echoed back by the Monitor, same as `invitingListener`/`talking`. */
   listening: boolean;
 }
@@ -170,6 +172,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
           invitingListener: false,
           inviteCode: null,
           monitorName: null,
+          lowBatteryPercent: null,
           listening: false,
         },
         classifier: new CryAlertClassifier(),
@@ -236,6 +239,14 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
           },
           onInviteCode: (code) => {
             managed.state = { ...managed.state, inviteCode: code };
+            rerender();
+          },
+          onLowBattery: (percent) => {
+            // Once per episode: the Monitor repeats this on every rejoin.
+            if (percent !== null && managed.state.lowBatteryPercent === null) {
+              fireLowBatteryAlert(managed.state.monitor.label, percent).catch(() => {});
+            }
+            managed.state = { ...managed.state, lowBatteryPercent: percent };
             rerender();
           },
           onMonitorNameChanged: (name) => {
