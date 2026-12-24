@@ -50,6 +50,7 @@ function stateFor(overrides: Partial<ParentSessionState> & { monitor: ParentSess
     invitingListener: false,
     inviteCode: null,
     monitorName: null,
+    lowBatteryPercent: null,
     listening: false,
     ...overrides,
   };

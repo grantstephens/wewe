@@ -97,6 +97,15 @@ export function ParentScreen({ route, navigation }: Props) {
       >
         {statusText(state)}
       </Chip>
+      {state.lowBatteryPercent !== null && (
+        <Chip
+          icon="battery-alert"
+          style={[styles.statusChip, { backgroundColor: theme.colors.errorContainer }]}
+          textStyle={[styles.statusChipText, { color: theme.colors.onErrorContainer }]}
+        >
+          Monitor battery {state.lowBatteryPercent}% — plug it in
+        </Chip>
+      )}
 
       <Button
         mode={talking ? 'contained' : 'outlined'}

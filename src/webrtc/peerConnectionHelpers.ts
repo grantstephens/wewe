@@ -59,6 +59,11 @@ export function isMonitorNameSignal(payload: unknown): payload is { monitorName:
   return typeof payload === 'object' && payload !== null && 'monitorName' in payload;
 }
 
+/** True iff `payload` is the Monitor reporting its battery: a percentage while it is low and draining, null when that stops being so. */
+export function isLowBatterySignal(payload: unknown): payload is { lowBattery: number | null } {
+  return typeof payload === 'object' && payload !== null && 'lowBattery' in payload;
+}
+
 /** True iff `payload` is an already-connected Parent asking the Monitor to rename itself — honored only from a peer the Monitor already has a live RTCPeerConnection for. */
 export function isSetMonitorNameSignal(payload: unknown): payload is { setMonitorName: string } {
   return typeof payload === 'object' && payload !== null && 'setMonitorName' in payload;
