@@ -63,6 +63,10 @@ export const SETTINGS_KEYS = {
   signalingServerUrl: 'signalingServerUrl',
   noiseGateSensitivity: 'noiseGateSensitivity',
   deviceId: 'deviceId',
+  /** An optional self-hosted TURN server, all three set together or not at all — see `src/webrtc/rtcConfig.ts`. */
+  turnUrl: 'turnUrl',
+  turnUsername: 'turnUsername',
+  turnCredential: 'turnCredential',
   /** This install's persistent, never-displayed relay room id when acting as a Monitor — see `getOrCreateMonitorRoomId`. */
   monitorRoomId: 'monitorRoomId',
   /** This install's current display name when acting as a Monitor — see `getOrCreateMonitorName`/`setMonitorName` in `src/domain/monitorName.ts`. */

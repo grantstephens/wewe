@@ -13,6 +13,7 @@ import { AndroidForegroundServiceType, startForegroundSession, stopForegroundSes
 import { playBeep } from './platform/sounds';
 import { useWewe } from './WeweContext';
 import { ParentSession } from './webrtc/parentSession';
+import { loadIceServers } from './webrtc/rtcConfig';
 
 /** How often to poll every active session's inbound audio level for CryAlertClassifier — same cadence Parent.tsx used to run this at per-screen. */
 const LEVEL_POLL_MS = 500;
@@ -74,6 +75,8 @@ export function useParentSessions(): ParentSessionsValue {
 interface Managed {
   session: ParentSession;
   state: ParentSessionState;
+  /** The relay and ICE servers this session was built with; a change to either means rebuilding it. */
+  connectionKey: string;
   classifier: CryAlertClassifier;
   wasConnected: boolean;
   connectStartedAt: number;
@@ -151,7 +154,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
   );
 
   const startSession = React.useCallback(
-    (monitor: PairedMonitor, deviceId: string, relayUrl: string): void => {
+    (monitor: PairedMonitor, deviceId: string, relayUrl: string, iceServers: RTCIceServer[]): void => {
       // Android 13+ drops every notification, alerts included, until asked.
       if (!askedForAlertPermissionRef.current) {
         askedForAlertPermissionRef.current = true;
@@ -172,6 +175,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
           monitorName: null,
           listening: false,
         },
+        connectionKey: JSON.stringify([relayUrl, iceServers]),
         classifier: new CryAlertClassifier(),
         wasConnected: false,
         connectStartedAt: Date.now(),
@@ -180,7 +184,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
       };
 
       const session = new ParentSession(
-        { signalingUrl: relayUrl, room: monitor.roomId, deviceId },
+        { signalingUrl: relayUrl, room: monitor.roomId, deviceId, iceServers },
         {
           onConnectionStateChange: (connectionState) => {
             const { next, fireLostAlert } = applyConnectionStateChange(
@@ -279,20 +283,21 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
     getOrCreateDeviceId(store).then(setDeviceId);
   }, [store]);
 
-  // Keep one session per paired monitor, through the current relay — revision is WeweContext's "stored data changed" signal (pair, remove, settings).
+  // Keep one session per paired monitor, through the current relay and ICE servers — revision is WeweContext's "stored data changed" signal (pair, remove, settings).
   React.useEffect(() => {
     if (deviceId === null) return;
     let cancelled = false;
-    Promise.all([store.getSetting(SETTINGS_KEYS.signalingServerUrl), store.monitors()]).then(
-      ([relayUrlSetting, monitors]) => {
+    Promise.all([store.getSetting(SETTINGS_KEYS.signalingServerUrl), loadIceServers(store), store.monitors()]).then(
+      ([relayUrlSetting, iceServers, monitors]) => {
         if (cancelled) return;
         const relayUrl = relayUrlSetting || DEFAULT_SIGNALING_SERVER_URL;
+        const connectionKey = JSON.stringify([relayUrl, iceServers]);
         const currentIds = new Set(monitors.map((m) => m.id));
         for (const [id, managed] of managedRef.current) {
-          if (!currentIds.has(id) || managed.state.relayUrl !== relayUrl) stopSession(id);
+          if (!currentIds.has(id) || managed.connectionKey !== connectionKey) stopSession(id);
         }
         for (const monitor of monitors) {
-          if (!managedRef.current.has(monitor.id)) startSession(monitor, deviceId, relayUrl);
+          if (!managedRef.current.has(monitor.id)) startSession(monitor, deviceId, relayUrl, iceServers);
         }
       },
     );

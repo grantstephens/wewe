@@ -132,6 +132,15 @@
     for the exact wire protocol.
   </p>
 
+  <h2>Finding a route between the devices</h2>
+  <p>
+    To connect directly, each device asks a public STUN server (Google's by
+    default) which address it is reachable on, so that server sees the
+    device's IP address. It receives no audio and nothing about the pairing.
+    If you add your own TURN server in Settings, audio passes through it when
+    there is no direct route, still encrypted between the two devices.
+  </p>
+
   <h2>Using your own relay instead</h2>
   <p>
     The default relay is a convenience, not a requirement. The Settings

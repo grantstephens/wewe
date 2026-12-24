@@ -12,6 +12,7 @@ import { AndroidForegroundServiceType, startForegroundSession, stopForegroundSes
 import { useMicLevel } from '../platform/micLevel';
 import { useWewe } from '../WeweContext';
 import { MonitorSession } from '../webrtc/monitorSession';
+import { loadIceServers } from '../webrtc/rtcConfig';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Monitor'>;
@@ -48,6 +49,7 @@ export function MonitorScreen({ navigation }: Props) {
   // empty/unset value (which falls back to the default below) so this
   // screen can tell "still loading" from "loaded, nothing configured".
   const [relayUrl, setRelayUrl] = React.useState<string | undefined>(undefined);
+  const iceServersRef = React.useRef<RTCIceServer[] | undefined>(undefined);
   const [listenerCount, setListenerCount] = React.useState(0);
   const [inviteCode, setInviteCode] = React.useState<string | null>(null);
   const [inviteExpiresAt, setInviteExpiresAt] = React.useState<number | null>(null);
@@ -63,14 +65,17 @@ export function MonitorScreen({ navigation }: Props) {
   const advertiserRef = React.useRef(new MonitorAdvertiser());
 
   React.useEffect(() => {
-    store.getSetting(SETTINGS_KEYS.signalingServerUrl).then((value) => setRelayUrl(value || DEFAULT_SIGNALING_SERVER_URL));
+    Promise.all([store.getSetting(SETTINGS_KEYS.signalingServerUrl), loadIceServers(store)]).then(([value, iceServers]) => {
+      iceServersRef.current = iceServers;
+      setRelayUrl(value || DEFAULT_SIGNALING_SERVER_URL);
+    });
   }, [store]);
 
   React.useEffect(() => {
     if (!relayUrl) return;
 
     const session = new MonitorSession(
-      { signalingUrl: relayUrl },
+      { signalingUrl: relayUrl, iceServers: iceServersRef.current },
       store,
       {
         onListenerCountChange: setListenerCount,
