@@ -15,7 +15,7 @@ import { useWewe } from '../WeweContext';
  */
 export function SettingsScreen() {
   const theme = useTheme();
-  const { store } = useWewe();
+  const { store, bump } = useWewe();
   const [relayUrl, setRelayUrl] = React.useState('');
   const [cryBeepEnabled, setCryBeepEnabled] = React.useState(true);
   const [disconnectBeepEnabled, setDisconnectBeepEnabled] = React.useState(true);
@@ -31,6 +31,8 @@ export function SettingsScreen() {
     await store.setSetting(SETTINGS_KEYS.signalingServerUrl, relayUrl.trim());
     await store.setSetting(SETTINGS_KEYS.cryBeepEnabled, cryBeepEnabled ? 'true' : 'false');
     await store.setSetting(SETTINGS_KEYS.disconnectBeepEnabled, disconnectBeepEnabled ? 'true' : 'false');
+    // Running sessions reconnect if the relay changed.
+    bump();
     setSaved(true);
   };
 
