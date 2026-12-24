@@ -7,6 +7,10 @@
  * is then a setting a parent can tune (or a future ML classifier can
  * replace) without re-flashing ESP32 firmware.
  *
+ * The Parent cannot see the Monitor's gate, only what arrives: digital
+ * silence (a disabled track, or no packets at all) is what a closed gate
+ * looks like from here. `quietResetMs` of it ends the episode.
+ *
  * Two independent triggers, either one fires the alert exactly once per
  * continuous "gate open" period:
  *  - `instantAlertDb`: a single sample this loud alerts immediately — a
@@ -18,24 +22,36 @@
 export interface CryAlertOptions {
   sustainedAlertMs: number;
   instantAlertDb: number;
+  /** A level at or below this is no sound at all, not a quiet one. */
+  silenceDb: number;
+  quietResetMs: number;
 }
 
 export const DEFAULT_CRY_ALERT_OPTIONS: CryAlertOptions = {
   sustainedAlertMs: 4000,
   instantAlertDb: -18,
+  silenceDb: -80,
+  quietResetMs: 2000,
 };
 
 export class CryAlertClassifier {
   private readonly options: CryAlertOptions;
   private openSinceMs: number | null = null;
+  private quietSinceMs: number | null = null;
   private alerted = false;
 
   constructor(options: Partial<CryAlertOptions> = {}) {
     this.options = { ...DEFAULT_CRY_ALERT_OPTIONS, ...options };
   }
 
-  /** Call once per level sample while the noise gate is open. Returns true the one time this open period should alert. */
+  /** Call once per level sample. Returns true the one time an open period should alert. */
   push(levelDb: number, timestampMs: number): boolean {
+    if (levelDb <= this.options.silenceDb) {
+      this.quietSinceMs ??= timestampMs;
+      if (timestampMs - this.quietSinceMs >= this.options.quietResetMs) this.reset();
+      return false;
+    }
+    this.quietSinceMs = null;
     if (this.openSinceMs == null) this.openSinceMs = timestampMs;
     if (this.alerted) return false;
 
@@ -51,6 +67,7 @@ export class CryAlertClassifier {
   /** Call when the noise gate closes, so the next open period is judged fresh. */
   reset(): void {
     this.openSinceMs = null;
+    this.quietSinceMs = null;
     this.alerted = false;
   }
 }

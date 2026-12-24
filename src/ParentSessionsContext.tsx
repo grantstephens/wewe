@@ -8,7 +8,7 @@ import { shouldFireDisconnectBeep } from './domain/disconnectBeep';
 import type { ActivityEvent } from './domain/activityLog';
 import { DEFAULT_SIGNALING_SERVER_URL, SETTINGS_KEYS, type PairedMonitor } from './domain/store';
 import { formatTimestamp } from './domain/timestamp';
-import { fireConnectionLostAlert, fireCryAlert } from './platform/alerts';
+import { fireConnectionLostAlert, fireCryAlert, requestAlertPermissions } from './platform/alerts';
 import { AndroidForegroundServiceType, startForegroundSession, stopForegroundSession } from './platform/foregroundService';
 import { playBeep } from './platform/sounds';
 import { useWewe } from './WeweContext';
@@ -108,6 +108,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
   const managedRef = React.useRef(new Map<string, Managed>());
   const deviceIdRef = React.useRef<string | null>(null);
   const relayUrlRef = React.useRef<string | null>(null);
+  const askedForAlertPermissionRef = React.useRef(false);
   const [tick, setTick] = React.useState(0);
   const rerender = React.useCallback(() => setTick((n) => n + 1), []);
 
@@ -152,6 +153,11 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
 
   const startSession = React.useCallback(
     (monitor: PairedMonitor, deviceId: string, relayUrl: string): void => {
+      // Android 13+ drops every notification, alerts included, until asked.
+      if (!askedForAlertPermissionRef.current) {
+        askedForAlertPermissionRef.current = true;
+        requestAlertPermissions().catch(() => {});
+      }
       const managed: Managed = {
         session: null as unknown as ParentSession,
         state: {
@@ -188,7 +194,12 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
               connectionState,
               Date.now(),
             );
-            managed.state = { ...managed.state, connectionState: next.connectionState, connectTimedOut: next.connectTimedOut };
+            managed.state = {
+              ...managed.state,
+              connectionState: next.connectionState,
+              connectTimedOut: next.connectTimedOut,
+              rejected: next.connectionState === 'connected' ? null : managed.state.rejected,
+            };
             managed.wasConnected = next.wasConnected;
             managed.connectStartedAt = next.connectStartedAt;
             if (fireLostAlert) {
@@ -207,6 +218,8 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
             rerender();
           },
           onError: () => {
+            // A relay error says nothing about audio already flowing peer to peer.
+            if (managed.state.connectionState === 'connected') return;
             managed.state = { ...managed.state, connectionState: 'failed' };
             recomputeForegroundService();
             rerender();

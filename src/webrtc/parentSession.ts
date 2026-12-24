@@ -13,6 +13,9 @@ import {
 import { DEFAULT_ICE_SERVERS } from './rtcConfig';
 import { SignalingClient } from './signalingClient';
 
+/** What getRemoteAudioLevel reports when nothing is arriving at all. */
+const SILENCE_DB = -120;
+
 export interface ParentSessionOptions {
   signalingUrl: string;
   /** The relay room to join — either a still-live rotating pairing code (first-time pairing) or a Monitor's stable, persistent roomId (every reconnect after that). ParentSession treats both identically; only the caller knows which kind of value this is. */
@@ -55,6 +58,7 @@ export class ParentSession {
   private readonly iceQueue = new IceCandidateQueue();
   private pc: RTCPeerConnection | null = null;
   private talkStream: MediaStream | null = null;
+  private lastPacketsReceived: number | null = null;
 
   constructor(
     private readonly options: ParentSessionOptions,
@@ -69,7 +73,11 @@ export class ParentSession {
       this.options.room,
       'parent',
       {
-        onPeerLeft: () => this.teardownPeerConnection(),
+        onPeerLeft: () => {
+          this.teardownPeerConnection();
+          // close() reports 'closed' at most, and teardown stops listening.
+          this.events.onConnectionStateChange?.('disconnected');
+        },
         onSignal: (payload) => {
           this.handleSignal(payload).catch(() => {});
         },
@@ -129,13 +137,21 @@ export class ParentSession {
    * (`RTCInboundRtpStreamStats.audioLevel`, 0–1 linear) and converts it to
    * dBFS so it composes with `NoiseGate`/`CryAlertClassifier`, both of
    * which work in dB. Returns null before any inbound-rtp stats exist yet
-   * (nothing has arrived) or once the connection is gone.
+   * (nothing has arrived) or once the connection is gone, and SILENCE_DB
+   * when no packet has arrived since the previous call: the ESP32 Monitor
+   * sends none while its gate is closed.
    */
   async getRemoteAudioLevel(): Promise<number | null> {
     if (!this.pc) return null;
     const report: Map<string, Record<string, unknown>> = await this.pc.getStats();
     for (const stats of report.values()) {
       if (stats['type'] === 'inbound-rtp' && stats['kind'] === 'audio' && typeof stats['audioLevel'] === 'number') {
+        const packets = stats['packetsReceived'];
+        if (typeof packets === 'number') {
+          const stalled = packets === this.lastPacketsReceived;
+          this.lastPacketsReceived = packets;
+          if (stalled) return SILENCE_DB;
+        }
         const linear = Math.max(stats['audioLevel'] as number, 1e-6);
         return 20 * Math.log10(linear);
       }
@@ -232,8 +248,16 @@ export class ParentSession {
   }
 
   private teardownPeerConnection(): void {
-    this.pc?.close();
+    if (this.pc) {
+      // A discarded connection reports 'closed' asynchronously; it must not
+      // overwrite whatever its replacement (or the caller) says next.
+      this.pc.onicecandidate = null;
+      this.pc.onconnectionstatechange = null;
+      this.pc.ontrack = null;
+      this.pc.close();
+    }
     this.pc = null;
+    this.lastPacketsReceived = null;
     this.iceQueue.reset();
   }
 }
