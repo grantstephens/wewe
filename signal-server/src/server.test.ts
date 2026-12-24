@@ -73,6 +73,18 @@ class TestClient {
     this.socket.send(raw);
   }
 
+  /** Writes bytes straight to the TCP stream, past the client's own framing. */
+  sendBytes(bytes: Buffer): void {
+    (this.socket as unknown as { _socket: { write(data: Buffer): void } })._socket.write(bytes);
+  }
+
+  /** Resolves with the close code once the server drops the connection. */
+  closed(): Promise<number> {
+    const { promise, resolve } = Promise.withResolvers<number>();
+    this.socket.once('close', resolve);
+    return promise;
+  }
+
   /** Resolves with the next message this client hasn't yet consumed, waiting for it to arrive if necessary. */
   next(): Promise<ServerMessage> {
     const queued = this.queue.shift();
@@ -638,5 +650,84 @@ describe('dead connections', () => {
     await monitor.close();
     await parent.close();
     await server.close();
+  });
+});
+
+describe('hostile clients', () => {
+  let server: RunningServer;
+
+  beforeEach(async () => {
+    server = await startServer();
+  });
+
+  afterEach(async () => {
+    await server.close();
+  });
+
+  async function monitorIn(room: string): Promise<TestClient> {
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room, role: 'monitor' });
+    await monitor.next();
+    return monitor;
+  }
+
+  /** The room a fresh parent is put in when it joins with `name`. */
+  async function resolve(name: string): Promise<string | undefined> {
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: name, role: 'parent', deviceId: `probe-${name}` });
+    const joined = await parent.next();
+    await parent.close();
+    return joined.type === 'joined' ? joined.room : undefined;
+  }
+
+  test('a protocol violation drops that client, not the relay', async () => {
+    const attacker = await TestClient.connect(server.url);
+    const closed = attacker.closed();
+    attacker.sendBytes(Buffer.from([0x81, 0x00])); // an unmasked client frame
+    await closed;
+
+    const monitor = await monitorIn('r1');
+    await monitor.close();
+  });
+
+  test('an oversized message is refused', async () => {
+    const attacker = await TestClient.connect(server.url);
+    const closed = attacker.closed();
+    attacker.sendRaw('x'.repeat(100_000));
+    await expect(closed).resolves.toBe(1009);
+  });
+
+  test("one room cannot take over another's live pairing code", async () => {
+    const victim = await monitorIn('victim');
+    victim.send({ type: 'set-alias', alias: '111111' });
+    const attacker = await monitorIn('attacker');
+    attacker.send({ type: 'set-alias', alias: '111111' });
+    attacker.send({ type: 'set-alias', alias: '999999' });
+    await expect(resolve('999999')).resolves.toBe('attacker'); // both were processed
+
+    await expect(resolve('111111')).resolves.toBe('victim');
+
+    await victim.close();
+    await attacker.close();
+  });
+
+  test('a room holds only its few newest pairing codes', async () => {
+    const monitor = await monitorIn('r1');
+    for (const alias of ['100001', '100002', '100003', '100004']) monitor.send({ type: 'set-alias', alias });
+    await expect(resolve('100004')).resolves.toBe('r1');
+
+    await expect(resolve('100002')).resolves.toBe('r1');
+    await expect(resolve('100001')).resolves.toBe('100001');
+
+    await monitor.close();
+  });
+
+  // Parents rejoin by room id, so an alias spelled like one would capture them.
+  test('only a six-digit code can be an alias', async () => {
+    const attacker = await monitorIn('attacker');
+    attacker.send({ type: 'set-alias', alias: 'victim-room-id' });
+    await expect(attacker.next()).resolves.toEqual({ type: 'error', message: 'invalid-message' });
+
+    await attacker.close();
   });
 });
