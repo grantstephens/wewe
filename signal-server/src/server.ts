@@ -30,6 +30,9 @@ const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
  */
 const DEFAULT_ALIAS_TTL_MS = 60 * 1000;
 
+/** How often every connection is pinged — see `SignalingServerOptions.heartbeatMs`. */
+const DEFAULT_HEARTBEAT_MS = 30 * 1000;
+
 export interface SignalingServerOptions {
   /**
    * How long a room may have exactly one side present (a Monitor with no
@@ -58,6 +61,14 @@ export interface SignalingServerOptions {
    * enforcement.
    */
   aliasTtlMs?: number;
+  /**
+   * How often each connection is pinged; one that has not answered the
+   * previous ping is terminated. A peer that drops off the network never
+   * closes its socket, so without this it keeps its room and is refused with
+   * `role-taken` when it comes back. The traffic also stops proxies closing
+   * an idle connection.
+   */
+  heartbeatMs?: number;
 }
 
 function send(socket: WebSocket, message: ServerMessage): void {
@@ -124,6 +135,17 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   // still the current socket for it").
   const supersededSockets = new WeakSet<WebSocket>();
 
+  /** Sockets heard from since the last heartbeat. */
+  const alive = new WeakSet<WebSocket>();
+  const heartbeat = setInterval(() => {
+    for (const socket of wss.clients) {
+      if (alive.delete(socket)) socket.ping();
+      else socket.terminate();
+    }
+  }, options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
+  heartbeat.unref?.();
+  wss.on('close', () => clearInterval(heartbeat));
+
   function clearRoomTimer(roomName: string): void {
     const timer = roomTimers.get(roomName);
     if (timer !== undefined) {
@@ -172,6 +194,9 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
     let joinedRoom: string | null = null;
     let joinedRole: Role | null = null;
     let joinedDeviceId: string | null = null;
+
+    alive.add(socket);
+    socket.on('pong', () => alive.add(socket));
 
     socket.on('message', (raw) => {
       let parsed: unknown;
@@ -309,6 +334,9 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
       if (room === undefined) return;
 
       if (joinedRole === 'monitor') {
+        // The room may have expired and been taken again since: this close
+        // must not evict the Monitor that holds it now.
+        if (room.monitor !== socket) return;
         delete room.monitor;
         for (const parentSocket of room.parents.values()) {
           send(parentSocket, { type: 'peer-left' });
