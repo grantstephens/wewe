@@ -3,12 +3,12 @@ import React from 'react';
 import { PaperProvider } from 'react-native-paper';
 
 /** Its own file for the same module-registry reason as ParentSessionsContext.listen.test.tsx. */
-const mockSessions: { url: string; stop: jest.Mock }[] = [];
+const mockSessions: { url: string; iceServers: RTCIceServer[]; stop: jest.Mock }[] = [];
 
 jest.mock('./webrtc/parentSession', () => ({
-  ParentSession: jest.fn().mockImplementation((options: { signalingUrl: string }) => {
+  ParentSession: jest.fn().mockImplementation((options: { signalingUrl: string; iceServers: RTCIceServer[] }) => {
     const stop = jest.fn();
-    mockSessions.push({ url: options.signalingUrl, stop });
+    mockSessions.push({ url: options.signalingUrl, iceServers: options.iceServers, stop });
     return {
       start: jest.fn().mockResolvedValue(undefined),
       stop,
@@ -68,7 +68,7 @@ afterEach(async () => {
 
 // Scanning a self-hosted monitor's QR on a fresh install saves its relay and
 // bumps; so does Settings. Neither may wait for an app restart.
-it('reconnects through a newly saved relay URL', async () => {
+it('reconnects through a newly saved relay URL or TURN server', async () => {
   await render(
     <PaperProvider theme={lightTheme}>
       <WeweProvider store={store}>
@@ -87,4 +87,14 @@ it('reconnects through a newly saved relay URL', async () => {
 
   expect(mockSessions.map((s) => s.url)).toEqual([expect.any(String), 'wss://relay.example.com']);
   expect(mockSessions[0]!.stop).toHaveBeenCalled();
+
+  await store.setSetting(SETTINGS_KEYS.turnUrl, 'turn:turn.example.com:3478');
+  await store.setSetting(SETTINGS_KEYS.turnUsername, 'parent');
+  await store.setSetting(SETTINGS_KEYS.turnCredential, 'secret');
+  await act(async () => bump());
+  await flush();
+
+  expect(mockSessions).toHaveLength(3);
+  expect(mockSessions[1]!.stop).toHaveBeenCalled();
+  expect(mockSessions[2]!.iceServers).toContainEqual({ urls: 'turn:turn.example.com:3478', username: 'parent', credential: 'secret' });
 });

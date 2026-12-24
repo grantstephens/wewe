@@ -50,3 +50,19 @@ test('cry beep toggle defaults on and can be switched off and saved', async () =
 
   await waitFor(async () => expect(await store.getSetting(SETTINGS_KEYS.cryBeepEnabled)).toBe('false'));
 });
+
+test('an unusable TURN server is refused, a complete one saved', async () => {
+  const { getByText, getByTestId } = await renderSettings();
+  await waitFor(() => expect(getByTestId('turn-url').props.value).toBe(''));
+
+  await fireEvent.changeText(getByTestId('turn-url'), 'turn.example.com');
+  await fireEvent.press(getByText('Save'));
+  await waitFor(() => getByText('Use a URL like turn:turn.example.com:3478'));
+  expect(await store.getSetting(SETTINGS_KEYS.turnUrl)).toBeNull();
+
+  await fireEvent.changeText(getByTestId('turn-url'), 'turn:turn.example.com:3478');
+  await fireEvent.changeText(getByTestId('turn-username'), 'parent');
+  await fireEvent.changeText(getByTestId('turn-password'), 'secret');
+  await fireEvent.press(getByText('Save'));
+  await waitFor(async () => expect(await store.getSetting(SETTINGS_KEYS.turnCredential)).toBe('secret'));
+});

@@ -4,6 +4,7 @@ import { Button, HelperText, Switch, Text, TextInput, useTheme } from 'react-nat
 
 import { DEFAULT_SIGNALING_SERVER_URL, SETTINGS_KEYS } from '../domain/store';
 import { playBeep } from '../platform/sounds';
+import { turnServerProblem, type TurnServer } from '../webrtc/rtcConfig';
 import { useWewe } from '../WeweContext';
 
 /**
@@ -19,19 +20,39 @@ export function SettingsScreen() {
   const [relayUrl, setRelayUrl] = React.useState('');
   const [cryBeepEnabled, setCryBeepEnabled] = React.useState(true);
   const [disconnectBeepEnabled, setDisconnectBeepEnabled] = React.useState(true);
+  const [turn, setTurn] = React.useState<TurnServer>({ url: '', username: '', credential: '' });
+  const [turnProblem, setTurnProblem] = React.useState<string | null>(null);
   const [saved, setSaved] = React.useState(false);
 
   React.useEffect(() => {
     store.getSetting(SETTINGS_KEYS.signalingServerUrl).then((value) => setRelayUrl(value || DEFAULT_SIGNALING_SERVER_URL));
     store.getSetting(SETTINGS_KEYS.cryBeepEnabled).then((value) => setCryBeepEnabled(value !== 'false'));
     store.getSetting(SETTINGS_KEYS.disconnectBeepEnabled).then((value) => setDisconnectBeepEnabled(value !== 'false'));
+    Promise.all([
+      store.getSetting(SETTINGS_KEYS.turnUrl),
+      store.getSetting(SETTINGS_KEYS.turnUsername),
+      store.getSetting(SETTINGS_KEYS.turnCredential),
+    ]).then(([url, username, credential]) => setTurn({ url: url ?? '', username: username ?? '', credential: credential ?? '' }));
   }, [store]);
 
+  const editTurn = (change: Partial<TurnServer>) => {
+    setTurn((current) => ({ ...current, ...change }));
+    setTurnProblem(null);
+    setSaved(false);
+  };
+
   const save = async () => {
+    const turnServer = { url: turn.url.trim(), username: turn.username.trim(), credential: turn.credential };
+    const problem = turnServerProblem(turnServer);
+    setTurnProblem(problem);
+    if (problem !== null) return;
+    await store.setSetting(SETTINGS_KEYS.turnUrl, turnServer.url);
+    await store.setSetting(SETTINGS_KEYS.turnUsername, turnServer.username);
+    await store.setSetting(SETTINGS_KEYS.turnCredential, turnServer.credential);
     await store.setSetting(SETTINGS_KEYS.signalingServerUrl, relayUrl.trim());
     await store.setSetting(SETTINGS_KEYS.cryBeepEnabled, cryBeepEnabled ? 'true' : 'false');
     await store.setSetting(SETTINGS_KEYS.disconnectBeepEnabled, disconnectBeepEnabled ? 'true' : 'false');
-    // Running sessions reconnect if the relay changed.
+    // Running sessions reconnect if the relay or TURN server changed.
     bump();
     setSaved(true);
   };
@@ -97,6 +118,42 @@ export function SettingsScreen() {
           setSaved(false);
         }}
       />
+
+      <Text variant="titleMedium" style={styles.sectionTitle}>
+        TURN server (optional)
+      </Text>
+      <Text variant="bodyMedium" style={styles.help}>
+        Only needed if your phones can't connect to each other, which happens on some mobile
+        networks. It passes the encrypted audio along when there is no direct route. Setting it on
+        one of the two phones is normally enough.
+      </Text>
+      <TextInput
+        testID="turn-url"
+        label="TURN URL"
+        placeholder="turn:turn.example.com:3478"
+        autoCapitalize="none"
+        autoCorrect={false}
+        value={turn.url}
+        onChangeText={(url) => editTurn({ url })}
+      />
+      <TextInput
+        testID="turn-username"
+        label="TURN username"
+        autoCapitalize="none"
+        autoCorrect={false}
+        value={turn.username}
+        onChangeText={(username) => editTurn({ username })}
+      />
+      <TextInput
+        testID="turn-password"
+        label="TURN password"
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        value={turn.credential}
+        onChangeText={(credential) => editTurn({ credential })}
+      />
+      {turnProblem !== null && <HelperText type="error">{turnProblem}</HelperText>}
       <HelperText type="info" visible={saved}>
         Saved.
       </HelperText>
