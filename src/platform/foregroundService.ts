@@ -13,6 +13,8 @@ import notifee, { AndroidForegroundServiceType, AndroidImportance } from 'react-
  * done in `index.ts`, per the library's own documented requirement.
  */
 const CHANNEL_ID = 'wewe-active-session';
+/** Fixed, so each call updates the running service's notification: under a new id Android ignores it. */
+const NOTIFICATION_ID = 'wewe-active-session';
 
 let channelReady: Promise<string> | null = null;
 
@@ -49,6 +51,7 @@ export async function startForegroundSession(
 ): Promise<void> {
   const channelId = await ensureChannel();
   await notifee.displayNotification({
+    id: NOTIFICATION_ID,
     title,
     body,
     android: {

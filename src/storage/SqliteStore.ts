@@ -3,15 +3,16 @@ import type { PairedMonitor, Store } from '../domain/store';
 import { formatTimestamp } from '../domain/timestamp';
 import type { SqlDatabase } from './sql';
 
-const MONITOR_COLUMNS = 'id, label, roomId, addedAt';
+const MONITOR_COLUMNS = 'id, label, roomId, addedAt, beepsMuted';
 const EVENT_COLUMNS = 'id, monitorId, kind, occurredAt, detail';
 
 const PUT_MONITOR = `
   INSERT INTO monitors (${MONITOR_COLUMNS})
-  VALUES (?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     label = excluded.label,
-    roomId = excluded.roomId
+    roomId = excluded.roomId,
+    beepsMuted = excluded.beepsMuted
 `;
 
 const DEFAULT_EVENT_LIMIT = 200;
@@ -21,11 +22,14 @@ interface MonitorRow {
   label: string;
   roomId: string;
   addedAt: string;
+  beepsMuted: number;
 }
 function toMonitor(row: MonitorRow): PairedMonitor {
   // Copied field by field rather than spread: node:sqlite returns
   // null-prototype objects, and this keeps a plain one crossing the boundary.
-  return { id: row.id, label: row.label, roomId: row.roomId, addedAt: row.addedAt };
+  const monitor: PairedMonitor = { id: row.id, label: row.label, roomId: row.roomId, addedAt: row.addedAt };
+  if (row.beepsMuted) monitor.beepsMuted = true;
+  return monitor;
 }
 
 /**
@@ -38,11 +42,15 @@ function toMonitor(row: MonitorRow): PairedMonitor {
  * blind try/catch so a genuinely unexpected error during the ALTER isn't
  * silently swallowed; a no-op on an already-migrated or brand-new database.
  */
-async function migrateLastPairingCodeToRoomId(db: SqlDatabase): Promise<void> {
-  const columns = await db.all<{ name: string }>('PRAGMA table_info(monitors)');
-  const hasOldColumn = columns.some((column) => column.name === 'lastPairingCode');
-  if (hasOldColumn) {
+async function migrateMonitors(db: SqlDatabase): Promise<void> {
+  const columns = new Set(
+    (await db.all<{ name: string }>('PRAGMA table_info(monitors)')).map((column) => column.name),
+  );
+  if (columns.has('lastPairingCode')) {
     await db.exec('ALTER TABLE monitors RENAME COLUMN lastPairingCode TO roomId;');
+  }
+  if (!columns.has('beepsMuted')) {
+    await db.exec('ALTER TABLE monitors ADD COLUMN beepsMuted INTEGER NOT NULL DEFAULT 0;');
   }
 }
 
@@ -79,7 +87,8 @@ export class SqliteStore implements Store {
         id              TEXT PRIMARY KEY NOT NULL,
         label           TEXT NOT NULL,
         roomId          TEXT NOT NULL,
-        addedAt         TEXT NOT NULL
+        addedAt         TEXT NOT NULL,
+        beepsMuted      INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS events (
         id          TEXT PRIMARY KEY NOT NULL,
@@ -98,12 +107,18 @@ export class SqliteStore implements Store {
         addedAt  TEXT NOT NULL
       );
     `);
-    await migrateLastPairingCodeToRoomId(db);
+    await migrateMonitors(db);
     return new SqliteStore(db);
   }
 
   async addMonitor(monitor: PairedMonitor): Promise<void> {
-    await this.db.run(PUT_MONITOR, [monitor.id, monitor.label, monitor.roomId, monitor.addedAt]);
+    await this.db.run(PUT_MONITOR, [
+      monitor.id,
+      monitor.label,
+      monitor.roomId,
+      monitor.addedAt,
+      monitor.beepsMuted ? 1 : 0,
+    ]);
   }
 
   async monitors(): Promise<PairedMonitor[]> {
