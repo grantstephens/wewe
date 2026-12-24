@@ -276,3 +276,31 @@ describe('SignalingClient', () => {
     expect(JSON.parse(sockets[0]!.sent[0]!)).toEqual({ type: 'set-alias', alias: '482913' });
   });
 });
+
+describe('SignalingClient — while the relay is unreachable', () => {
+  // The app launched offline: the status must not stay "Reconnecting" once a retry gets through.
+  it('fires onReconnected when a retry succeeds after the first attempt failed', () => {
+    const { factory, sockets } = fakeFactory();
+    const client = new SignalingClient('ws://relay.example.com', factory);
+    const onReconnected = jest.fn();
+    client.connect('482913', 'parent', { onReconnected }).catch(() => {});
+
+    sockets[0]!.simulateNetworkDrop();
+    jest.advanceTimersByTime(500);
+    joinSocket(sockets[1]!);
+
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+  });
+
+  // React Native's WebSocket.send throws INVALID_STATE_ERR while connecting.
+  it('drops messages instead of sending them on a socket that is not open', () => {
+    const { factory, sockets } = fakeFactory();
+    const client = new SignalingClient('ws://relay.example.com', factory);
+    client.connect('482913', 'monitor', {}).catch(() => {});
+
+    client.setAlias('111111');
+    client.sendSignal({ n: 1 });
+
+    expect(sockets[0]!.sent).toEqual([]);
+  });
+});

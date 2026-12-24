@@ -35,7 +35,7 @@ export interface SignalingHandlers {
   onClose?: () => void;
   /** Fires each time a retry is scheduled after an unexpected disconnect — never after `close()` was called explicitly. */
   onReconnecting?: (attempt: number, delayMs: number) => void;
-  /** Fires once a retry successfully rejoins the room. Never fires for the very first, initial connect. */
+  /** Fires once a retry successfully joins the room. Never fires for a first attempt that succeeds. */
   onReconnected?: () => void;
   /** Fires on every successful join (initial and each reconnect) with the room the relay actually resolved to — present for a Parent (whether it arrived via a live alias or a room name that was already real), undefined for a Monitor. */
   onJoined?: (room?: string) => void;
@@ -56,7 +56,8 @@ export interface SignalingHandlers {
 export class SignalingClient {
   private socket: WebSocketLike | null = null;
   private explicitlyClosed = false;
-  private hasConnectedOnce = false;
+  /** Whether `socket` can be written to: React Native's `send` throws while a socket is still connecting. */
+  private open = false;
   private reconnectAttempt = 0;
   private readonly backoff = new Backoff();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -87,9 +88,8 @@ export class SignalingClient {
     let joined = false;
 
     socket.onopen = () => {
-      socket.send(
-        JSON.stringify({ type: 'join', room: this.room, role: this.role, deviceId: this.deviceId } satisfies ClientMessage),
-      );
+      this.open = true;
+      this.send({ type: 'join', room: this.room, role: this.role, deviceId: this.deviceId });
     };
 
     socket.onmessage = (event) => {
@@ -100,9 +100,10 @@ export class SignalingClient {
         return;
       }
       switch (message.type) {
-        case 'joined':
+        case 'joined': {
           joined = true;
           this.backoff.reset();
+          const retried = this.reconnectAttempt > 0;
           this.reconnectAttempt = 0;
           // Real, reproduced bug: a Parent's `room` argument is often a
           // pairing-code alias (60s TTL on the relay), not the Monitor's
@@ -116,11 +117,11 @@ export class SignalingClient {
           // comment) — once we have it, every later reconnect attempt
           // should use it instead of the original alias.
           if (message.room !== undefined) this.room = message.room;
-          if (this.hasConnectedOnce) this.handlers.onReconnected?.();
-          this.hasConnectedOnce = true;
+          if (retried) this.handlers.onReconnected?.();
           this.handlers.onJoined?.(message.room);
           resolve();
           break;
+        }
         case 'peer-joined':
           this.handlers.onPeerJoined?.(message.deviceId);
           break;
@@ -143,6 +144,7 @@ export class SignalingClient {
     };
 
     socket.onclose = () => {
+      this.open = false;
       this.handlers.onClose?.();
       if (!this.explicitlyClosed) this.scheduleReconnect();
     };
@@ -164,12 +166,17 @@ export class SignalingClient {
 
   /** Sends an opaque signaling payload (an SDP description or an ICE candidate) to the other peer in the room. `to` is required when this client is the Monitor (routing to a specific Parent); omitted otherwise. */
   sendSignal(payload: unknown, to?: string): void {
-    this.socket?.send(JSON.stringify({ type: 'signal', payload, to } satisfies ClientMessage));
+    this.send({ type: 'signal', payload, to });
   }
 
   /** Registers `alias` as a short-lived name for this client's own room — Monitor-only; the relay rejects it from a Parent. */
   setAlias(alias: string): void {
-    this.socket?.send(JSON.stringify({ type: 'set-alias', alias } satisfies ClientMessage));
+    this.send({ type: 'set-alias', alias });
+  }
+
+  /** Drops the message unless the socket is open; callers re-establish their state on reconnect. */
+  private send(message: ClientMessage): void {
+    if (this.open) this.socket?.send(JSON.stringify(message));
   }
 
   close(): void {

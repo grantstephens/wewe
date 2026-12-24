@@ -32,7 +32,7 @@ function newEventId(): string {
 /** Live, per-monitor state the dashboard (Home) and detail view (Parent) both read. */
 export interface ParentSessionState {
   monitor: PairedMonitor;
-  /** The relay URL this session actually connected through — needed to build a working invite QR/code (see Parent.tsx's "Invite a listener" flow); resolved once per app run, shared by every session. */
+  /** The relay URL this session actually connected through — needed to build a working invite QR/code (see Parent.tsx's "Invite a listener" flow). */
   relayUrl: string;
   connectionState: string;
   reconnecting: number | null;
@@ -106,8 +106,7 @@ const LISTEN_OVERRIDE_TIMEOUT_MS = 60 * 1000;
 export function ParentSessionsProvider({ children }: { children: React.ReactNode }) {
   const { store, revision } = useWewe();
   const managedRef = React.useRef(new Map<string, Managed>());
-  const deviceIdRef = React.useRef<string | null>(null);
-  const relayUrlRef = React.useRef<string | null>(null);
+  const [deviceId, setDeviceId] = React.useState<string | null>(null);
   const askedForAlertPermissionRef = React.useRef(false);
   const [tick, setTick] = React.useState(0);
   const rerender = React.useCallback(() => setTick((n) => n + 1), []);
@@ -276,49 +275,32 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
     [recomputeForegroundService, rerender],
   );
 
-  // Initial setup: resolve the shared deviceId/relayUrl once, then start a session per paired monitor.
   React.useEffect(() => {
+    getOrCreateDeviceId(store).then(setDeviceId);
+  }, [store]);
+
+  // Keep one session per paired monitor, through the current relay — revision is WeweContext's "stored data changed" signal (pair, remove, settings).
+  React.useEffect(() => {
+    if (deviceId === null) return;
     let cancelled = false;
-    Promise.all([getOrCreateDeviceId(store), store.getSetting(SETTINGS_KEYS.signalingServerUrl)]).then(
-      ([deviceId, relayUrlSetting]) => {
+    Promise.all([store.getSetting(SETTINGS_KEYS.signalingServerUrl), store.monitors()]).then(
+      ([relayUrlSetting, monitors]) => {
         if (cancelled) return;
-        deviceIdRef.current = deviceId;
-        relayUrlRef.current = relayUrlSetting || DEFAULT_SIGNALING_SERVER_URL;
-        store.monitors().then((monitors) => {
-          if (cancelled) return;
-          for (const monitor of monitors) {
-            startSession(monitor, deviceIdRef.current!, relayUrlRef.current!);
-          }
-        });
+        const relayUrl = relayUrlSetting || DEFAULT_SIGNALING_SERVER_URL;
+        const currentIds = new Set(monitors.map((m) => m.id));
+        for (const [id, managed] of managedRef.current) {
+          if (!currentIds.has(id) || managed.state.relayUrl !== relayUrl) stopSession(id);
+        }
+        for (const monitor of monitors) {
+          if (!managedRef.current.has(monitor.id)) startSession(monitor, deviceId, relayUrl);
+        }
       },
     );
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Re-sync whenever the paired-monitor list changes (pair/remove) — revision is WeweContext's existing "stored data changed" signal.
-  React.useEffect(() => {
-    if (deviceIdRef.current === null || relayUrlRef.current === null) return;
-    let cancelled = false;
-    store.monitors().then((monitors) => {
-      if (cancelled) return;
-      const currentIds = new Set(monitors.map((m) => m.id));
-      for (const id of [...managedRef.current.keys()]) {
-        if (!currentIds.has(id)) stopSession(id);
-      }
-      for (const monitor of monitors) {
-        if (!managedRef.current.has(monitor.id)) {
-          startSession(monitor, deviceIdRef.current!, relayUrlRef.current!);
-        }
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [revision]);
+  }, [deviceId, revision]);
 
   // Central cry-alert polling + connect-timeout watchdog, one interval for every active session.
   React.useEffect(() => {
@@ -383,7 +365,8 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
     async (monitorId: string): Promise<void> => {
       const managed = managedRef.current.get(monitorId);
       if (!managed) return;
-      await managed.session.startTalking();
+      // False when the button was released before the mic was ready.
+      if (!(await managed.session.startTalking())) return;
       managed.state = { ...managed.state, talking: true };
       recomputeForegroundService();
       rerender();
