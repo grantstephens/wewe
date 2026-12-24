@@ -49,6 +49,7 @@ jest.mock('react-native-webrtc', () => ({
 // eslint-disable-next-line import/first -- must follow jest.mock('react-native-webrtc', ...) above
 import { mediaDevices } from 'react-native-webrtc';
 import { ParentSession } from './parentSession';
+import { SignalingClient, type SignalingHandlers } from './signalingClient';
 
 /** Reaches the private handleSignal — TS privacy is compile-time only, and this is the seam the bug actually lives in. */
 function handleSignal(session: ParentSession, payload: unknown): Promise<void> {
@@ -119,5 +120,51 @@ describe('ParentSession — setListenRequest', () => {
     session.setListenRequest(true);
 
     expect(sendSignalSpy).toHaveBeenCalledWith({ listenRequest: true });
+  });
+});
+
+describe('ParentSession — the Monitor leaving', () => {
+  beforeEach(() => {
+    mockPeerConnectionInstances.length = 0;
+  });
+
+  it('reports a disconnect, which the closed connection cannot then overwrite', async () => {
+    let handlers: SignalingHandlers = {};
+    const connect = jest.spyOn(SignalingClient.prototype, 'connect').mockImplementation(async (_room, _role, h) => {
+      handlers = h;
+    });
+    const states: string[] = [];
+    const session = new ParentSession(
+      { signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1' },
+      { onConnectionStateChange: (state) => states.push(state) },
+    );
+    await session.start();
+    const pc = mockPeerConnectionInstances[0]!;
+
+    handlers.onPeerLeft!();
+    // react-native-webrtc delivers 'closed' asynchronously, after close() returns.
+    pc.connectionState = 'closed';
+    pc.onconnectionstatechange?.();
+
+    expect(states).toEqual(['disconnected']);
+    connect.mockRestore();
+  });
+});
+
+describe('ParentSession — inbound level', () => {
+  beforeEach(() => {
+    mockPeerConnectionInstances.length = 0;
+  });
+
+  // The ESP32 Monitor sends no packets at all while its gate is closed, so
+  // whatever level the jitter buffer still reports is not the room.
+  it('reads silence once audio packets stop arriving', async () => {
+    const session = new ParentSession({ signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1' });
+    await handleSignal(session, { sdp: { sdp: 'offer-1', type: 'offer' } });
+    mockPeerConnectionInstances[0]!.getStats = async () =>
+      new Map([['in', { type: 'inbound-rtp', kind: 'audio', audioLevel: 0.1, packetsReceived: 100 }]]);
+
+    await expect(session.getRemoteAudioLevel()).resolves.toBeCloseTo(-20);
+    await expect(session.getRemoteAudioLevel()).resolves.toBe(-120);
   });
 });

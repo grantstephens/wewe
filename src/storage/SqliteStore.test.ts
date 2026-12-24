@@ -61,10 +61,16 @@ test('SqliteStore: opening a database with the pre-rework lastPairingCode column
     ]);
     // The migrated store is fully live, not just readable — a rename
     // through the normal write path must keep working afterward too.
-    await store.addMonitor({ id: 'm1', label: 'Nursery', roomId: 'stable-room-2', addedAt: '2026-09-20T08:00:00Z' });
-    await expect(store.monitors()).resolves.toEqual([
-      { id: 'm1', label: 'Nursery', roomId: 'stable-room-2', addedAt: '2026-09-20T08:00:00Z' },
-    ]);
+    // Includes a column added later than the rename, so both migrations ran.
+    const updated = {
+      id: 'm1',
+      label: 'Nursery',
+      roomId: 'stable-room-2',
+      addedAt: '2026-09-20T08:00:00Z',
+      beepsMuted: true,
+    };
+    await store.addMonitor(updated);
+    await expect(store.monitors()).resolves.toEqual([updated]);
   } finally {
     await store.close();
   }
