@@ -82,6 +82,16 @@ class TestClient {
     return promise;
   }
 
+  /** Stops reading from the network: the peer sees a connection that is open but never answers, as after a phone silently drops off WiFi. */
+  pause(): void {
+    this.socket.pause();
+  }
+
+  /** Drops the TCP connection without a closing handshake. */
+  terminate(): void {
+    this.socket.terminate();
+  }
+
   /** Closes the socket and waits for its own close event — a near-deterministic proxy for "the server has finished processing this disconnect", since `ws` fires the client close event once the closing handshake the server participates in completes. */
   close(): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -570,5 +580,63 @@ describe('pairing-code aliases', () => {
     await monitor.close();
     await parentOld.close();
     await parentNew.close();
+  });
+});
+
+describe('dead connections', () => {
+  const HEARTBEAT_MS = 50;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Without this a Monitor that dropped off the network keeps its room, and
+  // is refused with role-taken every time it comes back.
+  test('a monitor that stops answering pings is dropped, freeing its room', async () => {
+    const server = await startServer({ heartbeatMs: HEARTBEAT_MS });
+    const dead = await TestClient.connect(server.url);
+    dead.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await dead.next();
+    dead.pause();
+    await sleep(HEARTBEAT_MS * 4);
+
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
+
+    // A client that does answer survives any number of beats.
+    await sleep(HEARTBEAT_MS * 4);
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'peer-joined', deviceId: 'dev-1' });
+
+    dead.terminate();
+    await monitor.close();
+    await parent.close();
+    await server.close();
+  });
+
+  test('a late close from an expired room does not evict the monitor that replaced it', async () => {
+    const TTL_MS = 100;
+    const server = await startServer({ roomTtlMs: TTL_MS });
+    const stale = await TestClient.connect(server.url);
+    stale.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await stale.next();
+    stale.pause(); // never completes the closing handshake the expiry starts
+    await sleep(TTL_MS * 2);
+
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await monitor.next();
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
+    await parent.next(); // joined
+    await parent.next(); // peer-joined
+
+    stale.terminate();
+    await sleep(50);
+    monitor.send({ type: 'signal', payload: 'still-here', to: 'dev-1' });
+    await expect(parent.next()).resolves.toEqual({ type: 'signal', payload: 'still-here' });
+
+    await monitor.close();
+    await parent.close();
+    await server.close();
   });
 });
