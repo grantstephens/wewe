@@ -1,0 +1,8 @@
+Fixed:
+- Crying alerts now fire for real crying, instead of once just after connecting and then never again
+- You are now alerted when a Monitor leaves or the connection drops
+- Alert notifications now show on Android 13 and later
+- The ongoing notification text now updates
+- Muted beeps stay muted after a restart
+- A relay error no longer marks a working connection as failed
+- "Not let in yet" clears once you are let in
