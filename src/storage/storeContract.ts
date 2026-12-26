@@ -54,6 +54,14 @@ export function runStoreContract(name: string, newStore: () => Promise<Store>): 
       expect(all[0]!.label).toBe('Kids room');
     });
 
+    test('addMonitor persists muting and unmuting a monitor\'s beeps', async () => {
+      const m = monitor('m1', '2026-09-20T08:00:00Z');
+      await store.addMonitor({ ...m, beepsMuted: true });
+      await expect(store.monitors()).resolves.toEqual([{ ...m, beepsMuted: true }]);
+      await store.addMonitor({ ...m, beepsMuted: false });
+      await expect(store.monitors()).resolves.toEqual([m]);
+    });
+
     test('removeMonitor forgets the monitor', async () => {
       await store.addMonitor(monitor('m1', '2026-09-20T08:00:00Z'));
       await store.removeMonitor('m1');

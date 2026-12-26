@@ -42,6 +42,7 @@ jest.mock('./platform/foregroundService', () => ({
 }));
 
 jest.mock('./platform/alerts', () => ({
+  requestAlertPermissions: jest.fn().mockResolvedValue(true),
   fireConnectionLostAlert: jest.fn().mockResolvedValue(undefined),
   fireCryAlert: (...args: unknown[]) => mockFireCryAlert(...args),
 }));
