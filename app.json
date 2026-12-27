@@ -6,12 +6,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#1A2140"
-    },
     "android": {
       "package": "xyz.hub13.wewe",
       "adaptiveIcon": {
@@ -32,6 +26,14 @@
     "plugins": [
       "expo-sqlite",
       "expo-asset",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#1A2140"
+        }
+      ],
       "expo-system-ui",
       "expo-camera",
       "expo-notifications",
@@ -47,8 +49,20 @@
         {
           "android": {
             "foregroundService": {
-              "types": ["microphone", "mediaPlayback"]
+              "types": [
+                "microphone",
+                "mediaPlayback"
+              ]
             }
+          }
+        }
+      ],
+      "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": false
           }
         }
       ]
