@@ -73,9 +73,9 @@ class TestClient {
     });
   }
 
-  static connect(url: string): Promise<TestClient> {
+  static connect(url: string, headers?: Record<string, string>): Promise<TestClient> {
     const { promise, resolve } = Promise.withResolvers<TestClient>();
-    const socket = new WebSocket(url);
+    const socket = new WebSocket(url, { headers });
     socket.once('open', () => resolve(new TestClient(socket)));
     return promise;
   }
@@ -513,6 +513,28 @@ describe('per-IP join rate limiting', () => {
     await expect(third.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
     await third.close();
 
+    await server.close();
+  });
+
+  test.each([
+    // The proxy appends the real client last; anything before it is the client's own claim.
+    ['behind a trusted proxy, each client has its own budget', true, ['203.0.113.1', '203.0.113.2'], 'joined'],
+    ['behind a trusted proxy, forged earlier entries do not buy a new budget', true, ['10.0.0.1, 203.0.113.1', '10.0.0.2, 203.0.113.1'], 'error'],
+    ['without a trusted proxy, the header is ignored', false, ['203.0.113.1', '203.0.113.2'], 'error'],
+  ])('%s', async (_name, trustProxy, [firstHeader, secondHeader], outcome) => {
+    const server = await startServer({ rateLimitMax: 1, trustProxy });
+
+    const first = await TestClient.connect(server.url, { 'x-forwarded-for': firstHeader });
+    first.send({ type: 'join', room: 'roomA', role: 'monitor' });
+    await expect(first.next()).resolves.toMatchObject({ type: 'joined' });
+
+    const second = await TestClient.connect(server.url, { 'x-forwarded-for': secondHeader });
+    second.send({ type: 'join', room: 'roomB', role: 'monitor' });
+    await expect(second.next()).resolves.toMatchObject({ type: outcome });
+
+    // A rejected socket is already being closed by the server, so close it before anything else is awaited.
+    await second.close();
+    await first.close();
     await server.close();
   });
 });

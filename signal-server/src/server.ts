@@ -59,6 +59,13 @@ export interface SignalingServerOptions {
   rateLimitMax?: number;
   rateLimitWindowMs?: number;
   /**
+   * Set when a reverse proxy sits in front: the rate limit then keys on the
+   * last `X-Forwarded-For` entry, the one that proxy appended, instead of the
+   * socket address, which would be the proxy's own for every client. Leave off
+   * when clients connect directly, or they could forge the header.
+   */
+  trustProxy?: boolean;
+  /**
    * How long a `set-alias` registration stays resolvable before a `join`
    * using it falls through to literal (almost certainly empty) room-name
    * behavior. This is the actual security boundary for how long a
@@ -106,6 +113,25 @@ class JoinRateLimiter {
     entry.count += 1;
     return entry.count <= this.max;
   }
+
+  /** Forgets addresses whose window has elapsed, so memory does not grow with every client ever seen. */
+  prune(): void {
+    const now = Date.now();
+    for (const [address, entry] of this.windows) {
+      if (now - entry.windowStartMs >= this.windowMs) this.windows.delete(address);
+    }
+  }
+}
+
+/** The address a join is counted against — see `SignalingServerOptions.trustProxy`. */
+function clientAddress(request: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    // Node joins repeated X-Forwarded-For headers into one comma-separated string.
+    const forwarded = request.headers['x-forwarded-for'] as string | undefined;
+    const last = forwarded?.slice(forwarded.lastIndexOf(',') + 1).trim();
+    if (last) return last;
+  }
+  return request.socket.remoteAddress ?? 'unknown';
 }
 
 /**
@@ -147,6 +173,7 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   /** Sockets heard from since the last heartbeat. */
   const alive = new WeakSet<WebSocket>();
   const heartbeat = setInterval(() => {
+    rateLimiter.prune();
     for (const socket of wss.clients) {
       if (alive.delete(socket)) socket.ping();
       else socket.terminate();
@@ -221,7 +248,7 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   }
 
   wss.on('connection', (socket, request: IncomingMessage) => {
-    const remoteAddress = request.socket.remoteAddress ?? 'unknown';
+    const remoteAddress = clientAddress(request, options.trustProxy ?? false);
     let joinedRoom: string | null = null;
     let joinedRole: Role | null = null;
     let joinedDeviceId: string | null = null;
@@ -407,7 +434,7 @@ if (require.main === module) {
   const port = Number(process.env.PORT ?? 8787);
   const httpServer = createServer(handleHttpRequest);
   const wss = new WebSocketServer({ server: httpServer });
-  attachSignalingServer(wss);
+  attachSignalingServer(wss, { trustProxy: process.env.TRUST_PROXY === 'true' });
   httpServer.listen(port, () => {
     // eslint-disable-next-line no-console
     console.log(`wewe-signal-server listening on :${port}`);

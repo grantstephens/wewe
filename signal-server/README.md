@@ -67,6 +67,12 @@ Both are constructor options to `attachSignalingServer`, not environment
 variables yet — set them in a wrapper script if you need different values in
 production than the defaults in `src/server.ts`.
 
+**Behind a reverse proxy, set `TRUST_PROXY=true`.** Otherwise every client
+appears to come from the proxy's address and they all share one rate-limit
+budget. The relay then reads the client from the last `X-Forwarded-For` entry,
+so only enable it when clients cannot reach the port directly from untrusted
+networks.
+
 ## Dead connections
 
 Every connection is pinged (`heartbeatMs`, default 30 seconds) and terminated
