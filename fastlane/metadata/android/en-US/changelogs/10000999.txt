@@ -1,0 +1,3 @@
+First stable release.
+
+wewe is an audio-only baby monitor: pair two phones by QR code, code or local network, hear the nursery when there is noise, get alerts and talk back. Audio goes directly between your devices, encrypted, and is never stored by the relay.
