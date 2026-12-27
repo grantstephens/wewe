@@ -16,6 +16,9 @@ services:
       - "8787:8787"
     environment:
       PORT: 8787
+      # Set to true when a reverse proxy is in front, so the join rate limit
+      # applies per client rather than to the proxy as a whole.
+      TRUST_PROXY: ${TRUST_PROXY:-false}
 
     # Uncomment for the label style your reverse proxy expects, so it picks
     # this container up automatically instead of a manual port mapping.
