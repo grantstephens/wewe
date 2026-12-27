@@ -1,0 +1,8 @@
+Fixed:
+- A Parent reconnecting after a network drop gets sound again
+- No crash when you tap a button while the relay is unreachable
+- "Reconnecting" no longer sticks after starting offline
+- Push-to-talk can no longer get stuck on
+- Changing the relay address no longer needs a restart
+- The Monitor's mic is no longer left muted or open by mistake
+- The level meter's temporary audio file is now deleted
