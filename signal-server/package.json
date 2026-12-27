@@ -2,7 +2,7 @@
   "name": "wewe-signal-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Stateless WebRTC signaling relay for wewe: forwards SDP/ICE between exactly two peers (a monitor and a parent) sharing a pairing code. No media, no database, no accounts \u2014 self-hostable as a single process.",
+  "description": "Stateless WebRTC signaling relay for wewe: forwards SDP/ICE between exactly two peers (a monitor and a parent) sharing a pairing code. No media, no database, no accounts — self-hostable as a single process.",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
@@ -15,10 +15,10 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@types/jest": "^29.5.14",
+    "@types/jest": "^30.0.0",
     "@types/node": "^24.10.1",
     "@types/ws": "^8.18.2",
-    "jest": "^29.7.0",
+    "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.9.3"
