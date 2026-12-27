@@ -89,10 +89,11 @@ export class MonitorSession {
   /** Whether the *Monitor's own screen* should display `currentCode` — false when the currently-live code was armed on behalf of a remote Parent's invite request, so only that Parent's screen shows it. Independent of `inviteMode`/`remoteHolders`, which track authorization, not display. */
   private localShouldShowCode = false;
   /** The raw local NoiseGate's own open/closed verdict — recorded separately from the track's actual `enabled` state so a Listen override can win over it. See `setGateOpen`/`applyTrackEnabled`. */
-  private gateOpen = false;
+  private gateOpen = true;
   /** Which connected device currently holds the Listen override, if any — cleared on an explicit `listenRequest: false`, on the 60s safety-net timeout, or when that device disconnects (`teardownPeer`). `null` means no override is active. */
   private listenOverrideHolder: string | null = null;
   private listenOverrideTimer: ReturnType<typeof setTimeout> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly options: MonitorSessionOptions,
@@ -108,6 +109,11 @@ export class MonitorSession {
     const roomId = await getOrCreateMonitorRoomId(this.store);
     this.currentName = await getOrCreateMonitorName(this.store);
     this.events.onMonitorNameChange?.(this.currentName);
+    if (this.stopped) {
+      // stop() ran while we waited, before there was a mic track to release.
+      this.stop();
+      return;
+    }
 
     await this.signaling.connect(roomId, 'monitor', {
       onPeerJoined: (deviceId) => {
@@ -192,6 +198,8 @@ export class MonitorSession {
 
   /** Starts or clears a Listen override on behalf of `holder`, with a 60s safety-net timeout matching the firmware's. */
   private setListenOverride(holder: string, active: boolean): void {
+    // Another Parent's "stop" must not cancel the holder's override, or its safety net.
+    if (!active && this.listenOverrideHolder !== holder) return;
     if (this.listenOverrideTimer !== null) {
       clearTimeout(this.listenOverrideTimer);
       this.listenOverrideTimer = null;
@@ -203,13 +211,14 @@ export class MonitorSession {
         this.listenOverrideTimer = null;
         this.applyTrackEnabled();
       }, LISTEN_OVERRIDE_TIMEOUT_MS);
-    } else if (this.listenOverrideHolder === holder) {
+    } else {
       this.listenOverrideHolder = null;
     }
     this.applyTrackEnabled();
   }
 
   stop(): void {
+    this.stopped = true;
     if (this.inviteTimer !== null) {
       clearTimeout(this.inviteTimer);
       this.inviteTimer = null;
@@ -287,6 +296,9 @@ export class MonitorSession {
       await this.store.authorizeListener(deviceId);
     }
     this.signaling.sendSignal({ monitorName: this.currentName }, deviceId);
+    // A join always starts a new connection: the Parent discards its own on
+    // any offer, so renegotiating an existing one could never complete DTLS.
+    this.teardownPeer(deviceId);
     await this.createOfferFor(deviceId);
     this.events.onListenerCountChange?.(this.countConnected());
   }
@@ -307,9 +319,6 @@ export class MonitorSession {
   }
 
   private setupPeerConnection(deviceId: string): RTCPeerConnection {
-    const existing = this.peers.get(deviceId);
-    if (existing) return existing.pc;
-
     const pc = new RTCPeerConnection({ iceServers: this.options.iceServers ?? DEFAULT_ICE_SERVERS });
     for (const track of this.localStream?.getAudioTracks() ?? []) {
       pc.addTrack(track, this.localStream!);

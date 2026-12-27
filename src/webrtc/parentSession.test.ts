@@ -168,3 +168,24 @@ describe('ParentSession — inbound level', () => {
     await expect(session.getRemoteAudioLevel()).resolves.toBe(-120);
   });
 });
+
+describe('ParentSession — push-to-talk released before the mic is ready', () => {
+  beforeEach(() => {
+    mockPeerConnectionInstances.length = 0;
+  });
+
+  // The first press waits on getUserMedia, and on a permission dialog.
+  it('does not transmit', async () => {
+    const track = { enabled: true };
+    const mic = Promise.withResolvers<unknown>();
+    (mediaDevices.getUserMedia as jest.Mock).mockReturnValue(mic.promise);
+    const session = new ParentSession({ signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1' });
+
+    const talking = session.startTalking();
+    session.stopTalking();
+    mic.resolve({ getAudioTracks: () => [track] });
+
+    await expect(talking).resolves.toBe(false);
+    expect(track.enabled).toBe(false);
+  });
+});

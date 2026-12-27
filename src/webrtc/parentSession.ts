@@ -59,6 +59,10 @@ export class ParentSession {
   private pc: RTCPeerConnection | null = null;
   private talkStream: MediaStream | null = null;
   private lastPacketsReceived: number | null = null;
+  /** Whether the talk button is down, as distinct from whether the mic is ready yet. */
+  private wantsTalk = false;
+  private talkSetup: Promise<void> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly options: ParentSessionOptions,
@@ -112,24 +116,42 @@ export class ParentSession {
    * that first call also triggers the one renegotiation ever needed to add
    * the talk-back track. Every call after that just toggles `enabled`,
    * exactly like `MonitorSession.setGateOpen`, and costs no renegotiation.
+   *
+   * Resolves true if the mic is now transmitting, false if `stopTalking` (or
+   * `stop`) got there first.
    */
-  async startTalking(): Promise<void> {
-    const pc = this.pc ?? this.setupPeerConnection();
-    if (!this.talkStream) {
-      this.talkStream = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
-      for (const track of this.talkStream.getAudioTracks()) {
-        pc.addTrack(track, this.talkStream);
-      }
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      this.signaling.sendSignal({ sdp: { sdp: offer.sdp, type: offer.type } });
-      return;
+  async startTalking(): Promise<boolean> {
+    this.wantsTalk = true;
+    if (this.talkStream) {
+      for (const track of this.talkStream.getAudioTracks()) track.enabled = true;
+    } else {
+      this.talkSetup ??= this.addTalkTrack().finally(() => {
+        this.talkSetup = null;
+      });
+      await this.talkSetup;
     }
-    for (const track of this.talkStream.getAudioTracks()) track.enabled = true;
+    return this.wantsTalk;
   }
 
   stopTalking(): void {
+    this.wantsTalk = false;
     for (const track of this.talkStream?.getAudioTracks() ?? []) track.enabled = false;
+  }
+
+  private async addTalkTrack(): Promise<void> {
+    const stream = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
+    if (this.stopped) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    // The button may already be up: this waits on a permission dialog the first time.
+    for (const track of stream.getAudioTracks()) track.enabled = this.wantsTalk;
+    const pc = this.pc ?? this.setupPeerConnection();
+    this.talkStream = stream;
+    for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    this.signaling.sendSignal({ sdp: { sdp: offer.sdp, type: offer.type } });
   }
 
   /**
@@ -160,6 +182,8 @@ export class ParentSession {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.wantsTalk = false;
     this.teardownPeerConnection();
     for (const track of this.talkStream?.getTracks() ?? []) track.stop();
     this.talkStream = null;
