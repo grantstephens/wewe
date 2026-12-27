@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { isClientMessage, type ErrorReason, type Role, type ServerMessage } from './protocol';
@@ -392,10 +392,20 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   });
 }
 
+/**
+ * Plain HTTP requests, which share the port with the WebSocket upgrade: `/health` for uptime
+ * monitors, 404 for anything else so no request is left hanging.
+ */
+export function handleHttpRequest(request: IncomingMessage, response: ServerResponse): void {
+  const healthy = request.url === '/health';
+  response.writeHead(healthy ? 200 : 404, { 'content-type': 'application/json' });
+  response.end(JSON.stringify({ status: healthy ? 'ok' : 'not-found' }));
+}
+
 /** Only runs when this file is executed directly (`npm start`), not when imported by tests. */
 if (require.main === module) {
   const port = Number(process.env.PORT ?? 8787);
-  const httpServer = createServer();
+  const httpServer = createServer(handleHttpRequest);
   const wss = new WebSocketServer({ server: httpServer });
   attachSignalingServer(wss);
   httpServer.listen(port, () => {
