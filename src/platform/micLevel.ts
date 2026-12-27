@@ -1,5 +1,24 @@
 import { RecordingPresets, requestRecordingPermissionsAsync, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
+import { Directory, File, Paths } from 'expo-file-system';
 import { useEffect } from 'react';
+
+/**
+ * Unlinks everything in expo-audio's recording directory. An open file stays
+ * writable after this and its space is freed when the recorder releases it,
+ * so no recording outlives its session however the app ends.
+ */
+function deleteRecordings(): void {
+  try {
+    const directory = new Directory(Paths.cache, 'Audio');
+    if (!directory.exists) return;
+    for (const entry of directory.list()) {
+      if (entry instanceof File) entry.delete();
+    }
+  } catch (error) {
+    // Losing the meter, and with it the noise gate, would be worse than the file.
+    console.warn('Could not delete metering recordings', error);
+  }
+}
 
 /**
  * useMicLevel taps the mic purely for its level (dBFS), independent of the
@@ -7,7 +26,9 @@ import { useEffect } from 'react';
  * exist because `react-native-webrtc`'s `getUserMedia` track has no metering
  * API of its own — `expo-audio`'s recorder does — so the monitor screen
  * runs both: this one only ever drives the local `NoiseGate` and the level
- * meter UI, and is never written to disk or transmitted.
+ * meter UI, and is never transmitted. `expo-audio` only meters while
+ * recording to a file, so that file is deleted as soon as the recorder has it
+ * open (see `deleteRecordings`).
  *
  * expo-audio's recorder metering has known upstream flakiness on some
  * devices (a `metering` value that stays `undefined` despite
@@ -43,8 +64,8 @@ export function useMicLevel(): { levelDb: number | null; isReady: boolean; isRec
       // genuinely flowing over the separate WebRTC capture path, and the
       // NoiseGate silently never engaged since its driving effect never ran.
       await recorder.prepareToRecordAsync();
-      if (cancelled) return;
-      recorder.record();
+      if (!cancelled) recorder.record();
+      deleteRecordings();
     });
     // No explicit recorder.stop() here: useAudioRecorder's own unmount effect
     // (registered before this one, since the hook call precedes this effect)
