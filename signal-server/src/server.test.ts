@@ -73,6 +73,18 @@ class TestClient {
     this.socket.send(raw);
   }
 
+  /** Writes bytes straight to the TCP stream, past the client's own framing. */
+  sendBytes(bytes: Buffer): void {
+    (this.socket as unknown as { _socket: { write(data: Buffer): void } })._socket.write(bytes);
+  }
+
+  /** Resolves with the close code once the server drops the connection. */
+  closed(): Promise<number> {
+    const { promise, resolve } = Promise.withResolvers<number>();
+    this.socket.once('close', resolve);
+    return promise;
+  }
+
   /** Resolves with the next message this client hasn't yet consumed, waiting for it to arrive if necessary. */
   next(): Promise<ServerMessage> {
     const queued = this.queue.shift();
@@ -80,6 +92,16 @@ class TestClient {
     const { promise, resolve } = Promise.withResolvers<ServerMessage>();
     this.waiters.push(resolve);
     return promise;
+  }
+
+  /** Stops reading from the network: the peer sees a connection that is open but never answers, as after a phone silently drops off WiFi. */
+  pause(): void {
+    this.socket.pause();
+  }
+
+  /** Drops the TCP connection without a closing handshake. */
+  terminate(): void {
+    this.socket.terminate();
   }
 
   /** Closes the socket and waits for its own close event — a near-deterministic proxy for "the server has finished processing this disconnect", since `ws` fires the client close event once the closing handshake the server participates in completes. */
@@ -570,5 +592,142 @@ describe('pairing-code aliases', () => {
     await monitor.close();
     await parentOld.close();
     await parentNew.close();
+  });
+});
+
+describe('dead connections', () => {
+  const HEARTBEAT_MS = 50;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Without this a Monitor that dropped off the network keeps its room, and
+  // is refused with role-taken every time it comes back.
+  test('a monitor that stops answering pings is dropped, freeing its room', async () => {
+    const server = await startServer({ heartbeatMs: HEARTBEAT_MS });
+    const dead = await TestClient.connect(server.url);
+    dead.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await dead.next();
+    dead.pause();
+    await sleep(HEARTBEAT_MS * 4);
+
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
+
+    // A client that does answer survives any number of beats.
+    await sleep(HEARTBEAT_MS * 4);
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'peer-joined', deviceId: 'dev-1' });
+
+    dead.terminate();
+    await monitor.close();
+    await parent.close();
+    await server.close();
+  });
+
+  test('a late close from an expired room does not evict the monitor that replaced it', async () => {
+    const TTL_MS = 100;
+    const server = await startServer({ roomTtlMs: TTL_MS });
+    const stale = await TestClient.connect(server.url);
+    stale.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await stale.next();
+    stale.pause(); // never completes the closing handshake the expiry starts
+    await sleep(TTL_MS * 2);
+
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await monitor.next();
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
+    await parent.next(); // joined
+    await parent.next(); // peer-joined
+
+    stale.terminate();
+    await sleep(50);
+    monitor.send({ type: 'signal', payload: 'still-here', to: 'dev-1' });
+    await expect(parent.next()).resolves.toEqual({ type: 'signal', payload: 'still-here' });
+
+    await monitor.close();
+    await parent.close();
+    await server.close();
+  });
+});
+
+describe('hostile clients', () => {
+  let server: RunningServer;
+
+  beforeEach(async () => {
+    server = await startServer();
+  });
+
+  afterEach(async () => {
+    await server.close();
+  });
+
+  async function monitorIn(room: string): Promise<TestClient> {
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room, role: 'monitor' });
+    await monitor.next();
+    return monitor;
+  }
+
+  /** The room a fresh parent is put in when it joins with `name`. */
+  async function resolve(name: string): Promise<string | undefined> {
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: name, role: 'parent', deviceId: `probe-${name}` });
+    const joined = await parent.next();
+    await parent.close();
+    return joined.type === 'joined' ? joined.room : undefined;
+  }
+
+  test('a protocol violation drops that client, not the relay', async () => {
+    const attacker = await TestClient.connect(server.url);
+    const closed = attacker.closed();
+    attacker.sendBytes(Buffer.from([0x81, 0x00])); // an unmasked client frame
+    await closed;
+
+    const monitor = await monitorIn('r1');
+    await monitor.close();
+  });
+
+  test('an oversized message is refused', async () => {
+    const attacker = await TestClient.connect(server.url);
+    const closed = attacker.closed();
+    attacker.sendRaw('x'.repeat(100_000));
+    await expect(closed).resolves.toBe(1009);
+  });
+
+  test("one room cannot take over another's live pairing code", async () => {
+    const victim = await monitorIn('victim');
+    victim.send({ type: 'set-alias', alias: '111111' });
+    const attacker = await monitorIn('attacker');
+    attacker.send({ type: 'set-alias', alias: '111111' });
+    attacker.send({ type: 'set-alias', alias: '999999' });
+    await expect(resolve('999999')).resolves.toBe('attacker'); // both were processed
+
+    await expect(resolve('111111')).resolves.toBe('victim');
+
+    await victim.close();
+    await attacker.close();
+  });
+
+  test('a room holds only its few newest pairing codes', async () => {
+    const monitor = await monitorIn('r1');
+    for (const alias of ['100001', '100002', '100003', '100004']) monitor.send({ type: 'set-alias', alias });
+    await expect(resolve('100004')).resolves.toBe('r1');
+
+    await expect(resolve('100002')).resolves.toBe('r1');
+    await expect(resolve('100001')).resolves.toBe('100001');
+
+    await monitor.close();
+  });
+
+  // Parents rejoin by room id, so an alias spelled like one would capture them.
+  test('only a six-digit code can be an alias', async () => {
+    const attacker = await monitorIn('attacker');
+    attacker.send({ type: 'set-alias', alias: 'victim-room-id' });
+    await expect(attacker.next()).resolves.toEqual({ type: 'error', message: 'invalid-message' });
+
+    await attacker.close();
   });
 });

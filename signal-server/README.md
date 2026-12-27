@@ -61,3 +61,10 @@ the room name, so two things bound how much that's worth to an attacker:
 Both are constructor options to `attachSignalingServer`, not environment
 variables yet — set them in a wrapper script if you need different values in
 production than the defaults in `src/server.ts`.
+
+## Dead connections
+
+Every connection is pinged (`heartbeatMs`, default 30 seconds) and terminated
+if it has not answered by the next ping, so a peer that silently dropped off
+the network frees its role. The pings also keep idle connections open through
+proxies.

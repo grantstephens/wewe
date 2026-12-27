@@ -30,6 +30,15 @@ const DEFAULT_RATE_LIMIT_WINDOW_MS = 60 * 1000;
  */
 const DEFAULT_ALIAS_TTL_MS = 60 * 1000;
 
+/** How often every connection is pinged — see `SignalingServerOptions.heartbeatMs`. */
+const DEFAULT_HEARTBEAT_MS = 30 * 1000;
+
+/** Live aliases one room may hold; the oldest makes way. A Monitor only ever shows one code. */
+const MAX_ALIASES_PER_ROOM = 3;
+
+/** Largest frame accepted. SDP offers are a few kilobytes; `ws` would otherwise buffer 100 MiB. */
+const MAX_MESSAGE_BYTES = 64 * 1024;
+
 export interface SignalingServerOptions {
   /**
    * How long a room may have exactly one side present (a Monitor with no
@@ -58,6 +67,14 @@ export interface SignalingServerOptions {
    * enforcement.
    */
   aliasTtlMs?: number;
+  /**
+   * How often each connection is pinged; one that has not answered the
+   * previous ping is terminated. A peer that drops off the network never
+   * closes its socket, so without this it keeps its room and is refused with
+   * `role-taken` when it comes back. The traffic also stops proxies closing
+   * an idle connection.
+   */
+  heartbeatMs?: number;
 }
 
 function send(socket: WebSocket, message: ServerMessage): void {
@@ -116,6 +133,9 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   // wrong/expired code, so there's nothing to clean up eagerly.
   const aliases = new Map<string, string>();
   const aliasTimers = new Map<string, NodeJS.Timeout>();
+  // room -> its live aliases, oldest first.
+  const roomAliases = new Map<string, Set<string>>();
+  wss.options.maxPayload = MAX_MESSAGE_BYTES;
   // Sockets that have been replaced by a same-deviceId reconnect before
   // they finished closing on their own — their close handler must not run
   // the normal room-cleanup logic, or it would delete the *new* socket's
@@ -123,6 +143,17 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   // deviceId key; the close handler only knows "my deviceId", not "am I
   // still the current socket for it").
   const supersededSockets = new WeakSet<WebSocket>();
+
+  /** Sockets heard from since the last heartbeat. */
+  const alive = new WeakSet<WebSocket>();
+  const heartbeat = setInterval(() => {
+    for (const socket of wss.clients) {
+      if (alive.delete(socket)) socket.ping();
+      else socket.terminate();
+    }
+  }, options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
+  heartbeat.unref?.();
+  wss.on('close', () => clearInterval(heartbeat));
 
   function clearRoomTimer(roomName: string): void {
     const timer = roomTimers.get(roomName);
@@ -132,12 +163,34 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
     }
   }
 
-  function clearAliasTimer(alias: string): void {
+  function dropAlias(alias: string): void {
     const timer = aliasTimers.get(alias);
     if (timer !== undefined) {
       clearTimeout(timer);
       aliasTimers.delete(alias);
     }
+    const roomName = aliases.get(alias);
+    if (roomName === undefined) return;
+    aliases.delete(alias);
+    const held = roomAliases.get(roomName);
+    held?.delete(alias);
+    if (held?.size === 0) roomAliases.delete(roomName);
+  }
+
+  /** Points `alias` at `roomName`, unless another room's registration of it is still live. */
+  function registerAlias(alias: string, roomName: string): void {
+    const owner = aliases.get(alias);
+    if (owner !== undefined && owner !== roomName) return;
+    dropAlias(alias);
+    const held = roomAliases.get(roomName) ?? new Set<string>();
+    const [oldest] = held;
+    if (oldest !== undefined && held.size >= MAX_ALIASES_PER_ROOM) dropAlias(oldest);
+    held.add(alias);
+    roomAliases.set(roomName, held);
+    aliases.set(alias, roomName);
+    const timer = setTimeout(() => dropAlias(alias), aliasTtlMs);
+    timer.unref?.();
+    aliasTimers.set(alias, timer);
   }
 
   function occupants(room: Room): WebSocket[] {
@@ -172,6 +225,13 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
     let joinedRoom: string | null = null;
     let joinedRole: Role | null = null;
     let joinedDeviceId: string | null = null;
+
+    alive.add(socket);
+    socket.on('pong', () => alive.add(socket));
+
+    // `ws` reports protocol violations here and closes the socket itself; an
+    // unhandled 'error' would instead take the whole process down.
+    socket.on('error', () => {});
 
     socket.on('message', (raw) => {
       let parsed: unknown;
@@ -254,14 +314,7 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
           closeWithError(socket, 'invalid-message');
           return;
         }
-        clearAliasTimer(parsed.alias);
-        aliases.set(parsed.alias, joinedRoom);
-        const timer = setTimeout(() => {
-          aliasTimers.delete(parsed.alias);
-          aliases.delete(parsed.alias);
-        }, aliasTtlMs);
-        timer.unref?.();
-        aliasTimers.set(parsed.alias, timer);
+        registerAlias(parsed.alias, joinedRoom);
         // Real, reproduced bug: a lone Monitor arming a fresh pairing code
         // is exactly the signal that this room is NOT abandoned — but
         // without this, the room's TTL (rearmed only on join) just kept
@@ -309,6 +362,9 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
       if (room === undefined) return;
 
       if (joinedRole === 'monitor') {
+        // The room may have expired and been taken again since: this close
+        // must not evict the Monitor that holds it now.
+        if (room.monitor !== socket) return;
         delete room.monitor;
         for (const parentSocket of room.parents.values()) {
           send(parentSocket, { type: 'peer-left' });

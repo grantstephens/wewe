@@ -29,7 +29,9 @@ jest.mock('react-native-webrtc', () => ({
 }));
 
 // eslint-disable-next-line import/first -- must follow jest.mock('react-native-webrtc', ...) above
+import { mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import { MonitorSession } from './monitorSession';
+import { SignalingClient } from './signalingClient';
 import type { Store } from '../domain/store';
 
 function fakeStore(): Store {
@@ -68,11 +70,47 @@ describe('MonitorSession — listenRequest', () => {
     seedLocalStream(session, tracks);
     await handlePeerJoined(session, 'device-1');
 
+    session.setGateOpen(false);
+
     await handleSignal(session, { listenRequest: true }, 'device-1');
     expect(tracks.every((t) => t.enabled)).toBe(true);
 
     await handleSignal(session, { listenRequest: false }, 'device-1');
     expect(tracks.every((t) => !t.enabled)).toBe(true);
+  });
+
+  // Devices whose metering never reports run with the gate permanently open:
+  // setGateOpen is never called, and Listen must not leave them muted.
+  it('leaves the mic open after Listen when the gate was never driven', async () => {
+    const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, fakeStore());
+    const tracks = [{ enabled: true }];
+    seedLocalStream(session, tracks);
+    await handlePeerJoined(session, 'device-1');
+
+    await handleSignal(session, { listenRequest: true }, 'device-1');
+    await handleSignal(session, { listenRequest: false }, 'device-1');
+
+    expect(tracks[0]!.enabled).toBe(true);
+  });
+
+  it("keeps the holder's safety-net timeout when another listener sends a stop", async () => {
+    jest.useFakeTimers();
+    try {
+      const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, fakeStore());
+      const tracks = [{ enabled: false }];
+      seedLocalStream(session, tracks);
+      await handlePeerJoined(session, 'device-1');
+      await handlePeerJoined(session, 'device-2');
+      session.setGateOpen(false);
+
+      await handleSignal(session, { listenRequest: true }, 'device-1');
+      await handleSignal(session, { listenRequest: false }, 'device-2');
+      jest.advanceTimersByTime(60_000);
+
+      expect(tracks[0]!.enabled).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('ignores a listenRequest from a device that is not an already-connected listener', async () => {
@@ -146,5 +184,42 @@ describe('MonitorSession — listenRequest', () => {
 
     (session as unknown as { teardownPeer(id: string): void }).teardownPeer('device-1');
     expect(tracks.every((t) => !t.enabled)).toBe(true);
+  });
+});
+
+describe('MonitorSession — a listener re-joining', () => {
+  // The Parent discards its connection whenever it receives an offer, so
+  // renegotiating the old one here can never complete DTLS.
+  it('offers from a new peer connection, not the one from before the relay reconnect', async () => {
+    const created = jest.mocked(RTCPeerConnection);
+    created.mockClear();
+    const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, fakeStore());
+
+    await handlePeerJoined(session, 'device-1');
+    const close = jest.spyOn(created.mock.results[0]!.value as RTCPeerConnection, 'close');
+    await handlePeerJoined(session, 'device-1');
+
+    expect(created).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalled();
+  });
+});
+
+describe('MonitorSession — stopped while still starting', () => {
+  it('releases the mic and never joins the room', async () => {
+    const track = { enabled: true, stop: jest.fn() };
+    const mic = Promise.withResolvers<unknown>();
+    (mediaDevices.getUserMedia as jest.Mock).mockReturnValue(mic.promise);
+    const connect = jest.spyOn(SignalingClient.prototype, 'connect').mockResolvedValue();
+    const store = { getSetting: jest.fn().mockResolvedValue('stored'), setSetting: jest.fn() } as unknown as Store;
+    const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, store);
+
+    const starting = session.start();
+    session.stop();
+    mic.resolve({ getAudioTracks: () => [track], getTracks: () => [track] });
+    await starting;
+
+    expect(track.stop).toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+    connect.mockRestore();
   });
 });

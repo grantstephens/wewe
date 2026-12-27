@@ -47,13 +47,7 @@ export function ParentScreen({ route, navigation }: Props) {
   const state = states.get(monitorId);
 
   const [events, setEvents] = React.useState<ActivityEvent[]>([]);
-  const [talking, setTalking] = React.useState(false);
-  // Mirrors `talking`, but updated synchronously — see the identical guard
-  // this screen used before this task, now against the shared session
-  // instead of a locally-owned one. Same double-invocation race this
-  // originally fixed: onPressIn/onPressOut both call toggleTalk, and a quick
-  // tap can fire both before React state from the first has flushed.
-  const talkingRef = React.useRef(false);
+  const talking = state?.talking ?? false;
 
   const refreshEvents = React.useCallback(() => {
     store.events(monitorId).then(setEvents);
@@ -75,21 +69,11 @@ export function ParentScreen({ route, navigation }: Props) {
   React.useEffect(() => {
     return () => {
       if (listeningRef.current) setListening(monitorId, false);
+      // Leaving with the button held delivers no onPressOut.
+      stopTalking(monitorId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monitorId]);
-
-  const toggleTalk = async () => {
-    if (talkingRef.current) {
-      talkingRef.current = false;
-      stopTalking(monitorId);
-      setTalking(false);
-    } else {
-      talkingRef.current = true;
-      await startTalking(monitorId);
-      setTalking(true);
-    }
-  };
 
   if (!state) {
     return (
@@ -117,8 +101,11 @@ export function ParentScreen({ route, navigation }: Props) {
       <Button
         mode={talking ? 'contained' : 'outlined'}
         icon="microphone"
-        onPressIn={toggleTalk}
-        onPressOut={toggleTalk}
+        onPressIn={() => {
+          // Rejects when the mic permission is refused; nothing is transmitting then.
+          startTalking(monitorId).catch(() => {});
+        }}
+        onPressOut={() => stopTalking(monitorId)}
         style={styles.primaryButton}
         contentStyle={styles.talkButtonContent}
         labelStyle={styles.primaryButtonLabel}

@@ -13,6 +13,9 @@ import {
 import { DEFAULT_ICE_SERVERS } from './rtcConfig';
 import { SignalingClient } from './signalingClient';
 
+/** What getRemoteAudioLevel reports when nothing is arriving at all. */
+const SILENCE_DB = -120;
+
 export interface ParentSessionOptions {
   signalingUrl: string;
   /** The relay room to join — either a still-live rotating pairing code (first-time pairing) or a Monitor's stable, persistent roomId (every reconnect after that). ParentSession treats both identically; only the caller knows which kind of value this is. */
@@ -55,6 +58,11 @@ export class ParentSession {
   private readonly iceQueue = new IceCandidateQueue();
   private pc: RTCPeerConnection | null = null;
   private talkStream: MediaStream | null = null;
+  private lastPacketsReceived: number | null = null;
+  /** Whether the talk button is down, as distinct from whether the mic is ready yet. */
+  private wantsTalk = false;
+  private talkSetup: Promise<void> | null = null;
+  private stopped = false;
 
   constructor(
     private readonly options: ParentSessionOptions,
@@ -69,7 +77,11 @@ export class ParentSession {
       this.options.room,
       'parent',
       {
-        onPeerLeft: () => this.teardownPeerConnection(),
+        onPeerLeft: () => {
+          this.teardownPeerConnection();
+          // close() reports 'closed' at most, and teardown stops listening.
+          this.events.onConnectionStateChange?.('disconnected');
+        },
         onSignal: (payload) => {
           this.handleSignal(payload).catch(() => {});
         },
@@ -104,24 +116,42 @@ export class ParentSession {
    * that first call also triggers the one renegotiation ever needed to add
    * the talk-back track. Every call after that just toggles `enabled`,
    * exactly like `MonitorSession.setGateOpen`, and costs no renegotiation.
+   *
+   * Resolves true if the mic is now transmitting, false if `stopTalking` (or
+   * `stop`) got there first.
    */
-  async startTalking(): Promise<void> {
-    const pc = this.pc ?? this.setupPeerConnection();
-    if (!this.talkStream) {
-      this.talkStream = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
-      for (const track of this.talkStream.getAudioTracks()) {
-        pc.addTrack(track, this.talkStream);
-      }
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      this.signaling.sendSignal({ sdp: { sdp: offer.sdp, type: offer.type } });
-      return;
+  async startTalking(): Promise<boolean> {
+    this.wantsTalk = true;
+    if (this.talkStream) {
+      for (const track of this.talkStream.getAudioTracks()) track.enabled = true;
+    } else {
+      this.talkSetup ??= this.addTalkTrack().finally(() => {
+        this.talkSetup = null;
+      });
+      await this.talkSetup;
     }
-    for (const track of this.talkStream.getAudioTracks()) track.enabled = true;
+    return this.wantsTalk;
   }
 
   stopTalking(): void {
+    this.wantsTalk = false;
     for (const track of this.talkStream?.getAudioTracks() ?? []) track.enabled = false;
+  }
+
+  private async addTalkTrack(): Promise<void> {
+    const stream = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
+    if (this.stopped) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    // The button may already be up: this waits on a permission dialog the first time.
+    for (const track of stream.getAudioTracks()) track.enabled = this.wantsTalk;
+    const pc = this.pc ?? this.setupPeerConnection();
+    this.talkStream = stream;
+    for (const track of stream.getAudioTracks()) pc.addTrack(track, stream);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    this.signaling.sendSignal({ sdp: { sdp: offer.sdp, type: offer.type } });
   }
 
   /**
@@ -129,13 +159,21 @@ export class ParentSession {
    * (`RTCInboundRtpStreamStats.audioLevel`, 0–1 linear) and converts it to
    * dBFS so it composes with `NoiseGate`/`CryAlertClassifier`, both of
    * which work in dB. Returns null before any inbound-rtp stats exist yet
-   * (nothing has arrived) or once the connection is gone.
+   * (nothing has arrived) or once the connection is gone, and SILENCE_DB
+   * when no packet has arrived since the previous call: the ESP32 Monitor
+   * sends none while its gate is closed.
    */
   async getRemoteAudioLevel(): Promise<number | null> {
     if (!this.pc) return null;
     const report: Map<string, Record<string, unknown>> = await this.pc.getStats();
     for (const stats of report.values()) {
       if (stats['type'] === 'inbound-rtp' && stats['kind'] === 'audio' && typeof stats['audioLevel'] === 'number') {
+        const packets = stats['packetsReceived'];
+        if (typeof packets === 'number') {
+          const stalled = packets === this.lastPacketsReceived;
+          this.lastPacketsReceived = packets;
+          if (stalled) return SILENCE_DB;
+        }
         const linear = Math.max(stats['audioLevel'] as number, 1e-6);
         return 20 * Math.log10(linear);
       }
@@ -144,6 +182,8 @@ export class ParentSession {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.wantsTalk = false;
     this.teardownPeerConnection();
     for (const track of this.talkStream?.getTracks() ?? []) track.stop();
     this.talkStream = null;
@@ -232,8 +272,16 @@ export class ParentSession {
   }
 
   private teardownPeerConnection(): void {
-    this.pc?.close();
+    if (this.pc) {
+      // A discarded connection reports 'closed' asynchronously; it must not
+      // overwrite whatever its replacement (or the caller) says next.
+      this.pc.onicecandidate = null;
+      this.pc.onconnectionstatechange = null;
+      this.pc.ontrack = null;
+      this.pc.close();
+    }
     this.pc = null;
+    this.lastPacketsReceived = null;
     this.iceQueue.reset();
   }
 }

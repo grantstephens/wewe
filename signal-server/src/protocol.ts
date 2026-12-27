@@ -60,7 +60,8 @@ export interface ServerSignalMessage {
 
 export type ServerMessage = JoinedMessage | PeerJoinedMessage | PeerLeftMessage | ErrorMessage | ServerSignalMessage;
 
-const MAX_ALIAS_LENGTH = 64;
+/** An alias is a displayed pairing code. Anything looser could be spelled like another Monitor's room id and capture its Parents' rejoins. */
+const ALIAS_PATTERN = /^\d{6}$/;
 
 /** True iff `value` is a well-formed ClientMessage; narrows the parsed JSON before it's trusted. */
 export function isClientMessage(value: unknown): value is ClientMessage {
@@ -80,7 +81,7 @@ export function isClientMessage(value: unknown): value is ClientMessage {
   }
   if (v.type === 'set-alias') {
     const a = value as Partial<SetAliasMessage>;
-    return typeof a.alias === 'string' && a.alias.length > 0 && a.alias.length <= MAX_ALIAS_LENGTH;
+    return typeof a.alias === 'string' && ALIAS_PATTERN.test(a.alias);
   }
   return false;
 }
