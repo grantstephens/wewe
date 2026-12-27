@@ -43,6 +43,11 @@ One WebSocket connection per client. Every message is a JSON object with a
 A room holds at most one `monitor` and one `parent`. A second socket trying
 to take an already-occupied role is rejected with `role-taken`.
 
+## Health check
+
+`GET /health` on the same port returns `200 {"status":"ok"}`, for uptime monitors and
+container health checks.
+
 ## Hardening
 
 Pairing codes are six digits (one million possibilities) reused directly as

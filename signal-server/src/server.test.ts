@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { attachSignalingServer, type SignalingServerOptions } from './server';
+import { attachSignalingServer, handleHttpRequest, type SignalingServerOptions } from './server';
 import type { ClientMessage, ServerMessage } from './protocol';
 
 interface RunningServer {
@@ -13,7 +13,7 @@ interface RunningServer {
 /** Starts a fresh relay on an ephemeral port and returns its ws:// base URL plus a teardown function. */
 function startServer(options: SignalingServerOptions = {}): Promise<RunningServer> {
   const { promise, resolve } = Promise.withResolvers<RunningServer>();
-  const httpServer: Server = createServer();
+  const httpServer: Server = createServer(handleHttpRequest);
   const wss = new WebSocketServer({ server: httpServer });
   attachSignalingServer(wss, options);
   httpServer.listen(0, () => {
@@ -30,6 +30,22 @@ function startServer(options: SignalingServerOptions = {}): Promise<RunningServe
   });
   return promise;
 }
+
+describe('plain HTTP requests', () => {
+  it.each([
+    ['/health', 200, 'ok'],
+    ['/', 404, 'not-found'],
+  ])('answers %s with %i', async (path, status, body) => {
+    const server = await startServer();
+    try {
+      const response = await fetch(server.url.replace('ws://', 'http://') + path);
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({ status: body });
+    } finally {
+      await server.close();
+    }
+  });
+});
 
 /**
  * A test client wrapping a raw `ws` socket with a message queue.
