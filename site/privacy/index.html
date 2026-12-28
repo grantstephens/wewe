@@ -97,40 +97,63 @@
   <header>
     <a class="back" href="/">&larr; wewe</a>
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated 2026-12-24</p>
+    <p class="updated">Last updated 28 December 2026</p>
   </header>
 
   <div class="summary">
     <p>
       Audio flows directly between the Monitor (a phone, or an ESP32 board you
       build yourself) and the Parent phone, encrypted end-to-end by WebRTC's
-      own DTLS-SRTP. This site's signaling relay only ever helps the two
-      devices find each other — it forwards small JSON call-setup messages,
-      never audio, and keeps no record of who paired with whom beyond a few
-      minutes. There is no account, no cloud storage, and no analytics
-      anywhere in the app.
+      own DTLS-SRTP. A signaling relay only helps the two devices find each
+      other: it passes small call-setup messages, never audio, and stores no
+      pairings on disk. There is no account or cloud recording, and wewe has no
+      analytics of its own. Google's STUN servers and barcode library do receive
+      some technical data, described below.
     </p>
   </div>
 
+  <h2>Who is responsible</h2>
+  <p>
+    The data controller is Grant Stephens, a sole trader trading as hub13.
+    Contact: <a href="mailto:hello@hub13.xyz">hello@hub13.xyz</a>. The general
+    notice for hub13 projects is at
+    <a href="https://hub13.xyz/privacy/">hub13.xyz/privacy</a>.
+  </p>
+
   <h2>What the signaling relay sees</h2>
   <p>
-    When you pair a Monitor and a Parent, each connects to the signaling relay
-    (<code>wss://wewe-api.hub13.xyz</code> by default) and joins a "room" named
-    after the six-digit pairing code. The relay's only job is forwarding
-    WebRTC session-setup messages (SDP offers/answers, ICE candidates)
-    between the two devices in that room so they can establish a direct
-    connection. Once that connection is up, audio flows peer-to-peer — the
-    relay is no longer involved and never sees or stores it.
+    The Monitor and Parent each connect to the signaling relay
+    (<code>wss://wewe-api.hub13.xyz</code> by default) and meet in a "room"
+    identified by a long random ID belonging to the Monitor. A six-digit pairing
+    code points to that room for 60 seconds. The relay sees your IP address,
+    the room ID, pairing codes, a random ID for each Parent device, and the
+    messages it forwards: WebRTC set-up details (which include network
+    addresses), the Monitor's name, and pairing and listening requests. Once the
+    devices connect, audio does not go through the relay.
   </p>
   <p>
-    The relay keeps no database and no long-term logs of pairings. A room
-    that never gets a second peer is discarded after five minutes, and
-    connection attempts from a single address are rate-limited — both
-    purely to stop someone from squatting on or guessing pairing codes, not
-    to retain data. See the
+    The relay has no database and does not log pairings. It holds rooms and
+    codes in memory only; a device left waiting alone in a room is disconnected
+    after five minutes. Join attempts are counted per IP address for about a
+    minute to stop code guessing. The web server in front of the relay keeps
+    ordinary access logs (IP address, time, request). See the
     <a href="https://github.com/grantstephens/wewe/blob/main/signal-server/README.md">signal-server source</a>
     for the exact wire protocol.
   </p>
+
+  <h2>Google services</h2>
+  <ul>
+    <li><strong>Finding a route between devices.</strong> The app, and the
+      hardware Monitor by default, ask Google's public STUN servers
+      (<code>stun.l.google.com</code>) what their public network address is.
+      Google receives your IP address. No audio is sent to Google.</li>
+    <li><strong>QR code scanning.</strong> The camera scanner uses Google's ML
+      Kit. Images are processed on your phone, but Google states that ML Kit
+      sends it diagnostic and usage information, such as device model, Android
+      version, app version, a per-installation identifier and performance data
+      (<a href="https://developers.google.com/ml-kit/android-data-disclosure">Google's
+      disclosure</a>).</li>
+  </ul>
 
   <h2>Using your own relay instead</h2>
   <p>
@@ -142,9 +165,18 @@
 
   <h2>What stays on your device</h2>
   <p>
-    Paired monitors and the activity log (when a cry/noise alert fired, when
-    a connection dropped) are stored in a local database on your phone and
-    never transmitted anywhere. Uninstalling the app deletes them.
+    Paired monitors, the activity log (cry alerts, connections and
+    disconnections), your settings, the Monitor's name, random device and room
+    IDs and the list of Parents allowed to listen are stored in a local database
+    on your phone. A hardware Monitor keeps its room ID and allowed Parents on
+    the board. We never receive this database. It stays until you remove it or
+    uninstall the app. If Android's automatic backup is on, Android may also
+    copy it to your backup provider (commonly Google) and restore it on
+    reinstall; you control that in your phone's settings.
+  </p>
+  <p>
+    While a Monitor is showing a pairing code, it also announces that code on
+    your local network so a nearby Parent phone can find it.
   </p>
 
   <h2>Permissions</h2>
@@ -168,7 +200,70 @@
         off, and showing that persistent "wewe is monitoring" notification
         — not for anything in the background you can't see.</td>
     </tr>
+    <tr>
+      <td>Internet, network state</td>
+      <td>Connecting to the relay, STUN servers and the other device.</td>
+    </tr>
+    <tr>
+      <td>Vibration, audio settings, Bluetooth</td>
+      <td>Alerts, and playing or capturing audio.</td>
+    </tr>
   </table>
+
+  <h2>This website</h2>
+  <p>
+    This site sets no cookies and runs no analytics or other scripts. It is
+    hosted on Cloudflare Pages, so Cloudflare processes your IP address and
+    request details to deliver and protect it. Following a link to GitHub takes
+    you to their site, under their own policy.
+  </p>
+
+  <h2>Why we use data, and our lawful basis</h2>
+  <table>
+    <tr><th>Purpose</th><th>Lawful basis</th></tr>
+    <tr><td>Connecting your Monitor and Parent (relay and STUN)</td>
+      <td>Legitimate interests in providing the connection you ask for</td></tr>
+    <tr><td>QR code scanning (ML Kit diagnostics)</td>
+      <td>Legitimate interests in offering reliable pairing by camera</td></tr>
+    <tr><td>Security, abuse prevention and serving this website</td>
+      <td>Legitimate interests in running a working, secure service</td></tr>
+    <tr><td>Answering your emails</td>
+      <td>Legitimate interests in replying to you</td></tr>
+  </table>
+
+  <h2>Who else handles it, and where</h2>
+  <p>
+    The default relay runs on our own server in the UK. Traffic to it passes
+    through Cloudflare, which also hosts this website. Our server's security
+    software may block abusive IP addresses and report them to CrowdSec. Google
+    provides the STUN servers and ML Kit, and email is handled by our email
+    provider. Cloudflare, Google and other providers may process data outside
+    the UK, using safeguards such as UK adequacy arrangements (including the UK
+    Extension to the EU-US Data Privacy Framework) or standard contractual
+    clauses. We don't sell your data. If you use someone else's relay, its
+    operator is responsible for what it does.
+  </p>
+
+  <h2>How long it is kept</h2>
+  <ul>
+    <li>Relay data in memory: only while needed, as described above.</li>
+    <li>Server logs: until automatic log rotation deletes them, unless needed to
+      deal with abuse.</li>
+    <li>Emails: as long as needed to deal with your question.</li>
+    <li>Data Google or Cloudflare receive: under their own retention
+      policies.</li>
+  </ul>
+
+  <h2>Your rights</h2>
+  <p>
+    Under UK data protection law you can ask for access to your personal data,
+    have it corrected or erased, restrict or object to its use (including any
+    use based on legitimate interests), and receive a copy in a portable form.
+    Email <a href="mailto:hello@hub13.xyz">hello@hub13.xyz</a>. We may not be
+    able to tell which records are yours, because there are no accounts. You can
+    also complain to the
+    <a href="https://ico.org.uk/make-a-complaint/">Information Commissioner's Office</a>.
+  </p>
 
   <h2>Changes to this policy</h2>
   <p>
@@ -179,7 +274,8 @@
   </p>
 
   <footer>
-    Questions or concerns: open an issue on
+    Questions or concerns: email
+    <a href="mailto:hello@hub13.xyz">hello@hub13.xyz</a> or open an issue on
     <a href="https://github.com/grantstephens/wewe/issues">GitHub</a>.
   </footer>
 </main>
