@@ -189,3 +189,91 @@ describe('ParentSession — push-to-talk released before the mic is ready', () =
     expect(track.enabled).toBe(false);
   });
 });
+
+// The Monitor only ever offers to a device that joins, so a Parent left
+// without a connection has to join again to get one.
+describe('ParentSession — no connection while the relay is still reachable', () => {
+  class FakeSocket {
+    static instances: FakeSocket[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((event: { data: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    readonly sent: string[] = [];
+    closed = false;
+    constructor() {
+      FakeSocket.instances.push(this);
+    }
+    send(data: string): void {
+      this.sent.push(data);
+    }
+    close(): void {
+      this.closed = true;
+    }
+    receive(message: unknown): void {
+      this.onmessage?.({ data: JSON.stringify(message) });
+    }
+    join(): void {
+      this.onopen?.();
+      this.receive({ type: 'joined', role: 'parent', room: 'room-1' });
+    }
+  }
+
+  const realWebSocket = globalThis.WebSocket;
+  let session: ParentSession;
+
+  beforeEach(async () => {
+    jest.useFakeTimers();
+    mockPeerConnectionInstances.length = 0;
+    FakeSocket.instances = [];
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+    session = new ParentSession({ signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1' });
+    const started = session.start();
+    FakeSocket.instances[0]!.join();
+    await started;
+  });
+  afterEach(() => {
+    session.stop();
+    globalThis.WebSocket = realWebSocket;
+    jest.useRealTimers();
+  });
+
+  function reportState(state: string): void {
+    const pc = mockPeerConnectionInstances.at(-1)!;
+    pc.connectionState = state;
+    pc.onconnectionstatechange?.();
+  }
+
+  it('joins again when the connection fails', () => {
+    FakeSocket.instances[0]!.receive({ type: 'peer-joined' });
+    reportState('connected');
+    reportState('failed');
+    jest.advanceTimersByTime(1_000);
+
+    expect(FakeSocket.instances[0]!.closed).toBe(true);
+    expect(FakeSocket.instances).toHaveLength(2);
+    FakeSocket.instances[1]!.join();
+    expect(JSON.parse(FakeSocket.instances[1]!.sent[0]!)).toMatchObject({ type: 'join', room: 'room-1', deviceId: 'device-1' });
+  });
+
+  it('keeps joining while the Monitor is present but no connection comes of it', () => {
+    for (const attempt of [0, 1]) {
+      FakeSocket.instances[attempt]!.receive({ type: 'peer-joined' });
+      jest.advanceTimersByTime(25_000);
+      expect(FakeSocket.instances).toHaveLength(attempt + 2);
+      FakeSocket.instances[attempt + 1]!.join();
+    }
+  });
+
+  it.each([
+    ['is connected', () => reportState('connected')],
+    ['has no Monitor to reach', () => FakeSocket.instances[0]!.receive({ type: 'peer-left' })],
+    ['was turned away', () => FakeSocket.instances[0]!.receive({ type: 'signal', payload: { rejected: true, reason: 'not-authorized' } })],
+    ['was stopped', () => session.stop()],
+  ])('stays joined when it %s', (_name, happens) => {
+    FakeSocket.instances[0]!.receive({ type: 'peer-joined' });
+    happens();
+    jest.advanceTimersByTime(60_000);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+});

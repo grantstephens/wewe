@@ -16,6 +16,9 @@ import { SignalingClient } from './signalingClient';
 /** What getRemoteAudioLevel reports when nothing is arriving at all. */
 const SILENCE_DB = -120;
 
+/** How long a connection may take once the Monitor is known to be in the room, before asking for a new one. */
+const REJOIN_AFTER_MS = 20_000;
+
 export interface ParentSessionOptions {
   signalingUrl: string;
   /** The relay room to join — either a still-live rotating pairing code (first-time pairing) or a Monitor's stable, persistent roomId (every reconnect after that). ParentSession treats both identically; only the caller knows which kind of value this is. */
@@ -62,6 +65,7 @@ export class ParentSession {
   /** Whether the talk button is down, as distinct from whether the mic is ready yet. */
   private wantsTalk = false;
   private talkSetup: Promise<void> | null = null;
+  private rejoinTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
 
   constructor(
@@ -77,7 +81,9 @@ export class ParentSession {
       this.options.room,
       'parent',
       {
+        onPeerJoined: () => this.expectConnection(),
         onPeerLeft: () => {
+          this.cancelRejoin();
           this.teardownPeerConnection();
           // close() reports 'closed' at most, and teardown stops listening.
           this.events.onConnectionStateChange?.('disconnected');
@@ -184,10 +190,29 @@ export class ParentSession {
   stop(): void {
     this.stopped = true;
     this.wantsTalk = false;
+    this.cancelRejoin();
     this.teardownPeerConnection();
     for (const track of this.talkStream?.getTracks() ?? []) track.stop();
     this.talkStream = null;
     this.signaling.close();
+  }
+
+  /**
+   * The Monitor offers a connection only when this device joins, so if none
+   * comes of it, or it fails while the relay stays reachable, nothing else
+   * would ever start another.
+   */
+  private expectConnection(): void {
+    this.cancelRejoin();
+    this.rejoinTimer = setTimeout(() => {
+      this.rejoinTimer = null;
+      if (this.pc?.connectionState !== 'connected') this.signaling.rejoin();
+    }, REJOIN_AFTER_MS);
+  }
+
+  private cancelRejoin(): void {
+    if (this.rejoinTimer !== null) clearTimeout(this.rejoinTimer);
+    this.rejoinTimer = null;
   }
 
   private setupPeerConnection(): RTCPeerConnection {
@@ -202,6 +227,10 @@ export class ParentSession {
     };
     pc.onconnectionstatechange = () => {
       this.events.onConnectionStateChange?.(pc.connectionState);
+      if (pc.connectionState === 'failed') {
+        this.cancelRejoin();
+        this.signaling.rejoin();
+      }
     };
     pc.ontrack = (event: { streams: MediaStream[] }) => {
       const stream = event.streams[0];
@@ -228,6 +257,7 @@ export class ParentSession {
 
   private async handleSignal(payload: unknown): Promise<void> {
     if (isRejectedSignal(payload)) {
+      this.cancelRejoin();
       this.events.onRejected?.(payload.reason);
       return;
     }

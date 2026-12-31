@@ -164,6 +164,22 @@ export class SignalingClient {
     }, delayMs);
   }
 
+  /**
+   * Leaves the room and joins it again on a new socket, after the usual retry
+   * delay. No-op unless the socket is open: otherwise a retry is already under way.
+   */
+  rejoin(): void {
+    if (!this.open) return;
+    const socket = this.socket!;
+    // On a dead network `close` can take a minute to report back.
+    socket.onmessage = null;
+    socket.onerror = null;
+    socket.onclose = null;
+    socket.close();
+    this.open = false;
+    this.scheduleReconnect();
+  }
+
   /** Sends an opaque signaling payload (an SDP description or an ICE candidate) to the other peer in the room. `to` is required when this client is the Monitor (routing to a specific Parent); omitted otherwise. */
   sendSignal(payload: unknown, to?: string): void {
     this.send({ type: 'signal', payload, to });
@@ -181,6 +197,7 @@ export class SignalingClient {
 
   close(): void {
     this.explicitlyClosed = true;
+    this.open = false;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
