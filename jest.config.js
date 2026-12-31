@@ -21,7 +21,7 @@ module.exports = {
       testMatch: ['<rootDir>/src/**/*.test.tsx'],
       setupFiles: ['<rootDir>/jest/setupScreens.ts'],
       transformIgnorePatterns: [
-        '/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@material/material-color-utilities))',
+        '/node_modules/(?!(.pnpm|react-native|@react-native|@react-native-community|expo|@expo|@expo-google-fonts|react-navigation|@react-navigation|@sentry/react-native|native-base|standard-navigation|@material/material-color-utilities|css-select|css-what|boolbase|nth-check|domutils|domhandler|domelementtype|dom-serializer|entities))',
       ],
     },
   ],
