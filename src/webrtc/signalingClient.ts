@@ -1,6 +1,9 @@
 import { Backoff } from '../domain/backoff';
 import type { ClientMessage, Role, ServerMessage } from './protocol';
 
+/** How long a relay that pings every 30 seconds may stay quiet before the connection counts as dead. */
+const PING_TIMEOUT_MS = 75_000;
+
 /**
  * The subset of the WebSocket API this client needs, as an interface rather
  * than the global `WebSocket` type — lets tests inject an in-memory fake and
@@ -61,6 +64,7 @@ export class SignalingClient {
   private reconnectAttempt = 0;
   private readonly backoff = new Backoff();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pingTimer: ReturnType<typeof setTimeout> | null = null;
   private room = '';
   private role: Role = 'parent';
   private deviceId: string | undefined;
@@ -131,6 +135,12 @@ export class SignalingClient {
         case 'signal':
           this.handlers.onSignal?.(message.payload, message.from);
           break;
+        case 'ping':
+          // Armed by the first ping, since older relays send none. A network
+          // that goes away does not close the socket, so nothing else would tell.
+          this.cancelPingTimeout();
+          this.pingTimer = setTimeout(() => this.rejoin(), PING_TIMEOUT_MS);
+          break;
         case 'error':
           this.handlers.onError?.(message.message);
           if (!joined) reject(new Error(message.message));
@@ -145,11 +155,17 @@ export class SignalingClient {
 
     socket.onclose = () => {
       this.open = false;
+      this.cancelPingTimeout();
       this.handlers.onClose?.();
       if (!this.explicitlyClosed) this.scheduleReconnect();
     };
 
     return promise;
+  }
+
+  private cancelPingTimeout(): void {
+    if (this.pingTimer !== null) clearTimeout(this.pingTimer);
+    this.pingTimer = null;
   }
 
   private scheduleReconnect(): void {
@@ -170,6 +186,7 @@ export class SignalingClient {
    */
   rejoin(): void {
     if (!this.open) return;
+    this.cancelPingTimeout();
     const socket = this.socket!;
     // On a dead network `close` can take a minute to report back.
     socket.onmessage = null;
@@ -198,6 +215,7 @@ export class SignalingClient {
   close(): void {
     this.explicitlyClosed = true;
     this.open = false;
+    this.cancelPingTimeout();
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

@@ -651,11 +651,15 @@ describe('dead connections', () => {
     monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
     await expect(monitor.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
 
-    // A client that does answer survives any number of beats.
+    // A client that does answer survives any number of beats, and sees each one.
     await sleep(HEARTBEAT_MS * 4);
+    await expect(monitor.next()).resolves.toEqual({ type: 'ping' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'ping' });
     const parent = await TestClient.connect(server.url);
     parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
-    await expect(monitor.next()).resolves.toEqual({ type: 'peer-joined', deviceId: 'dev-1' });
+    let message = await monitor.next();
+    while (message.type === 'ping') message = await monitor.next();
+    expect(message).toEqual({ type: 'peer-joined', deviceId: 'dev-1' });
 
     dead.terminate();
     await monitor.close();

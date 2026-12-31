@@ -18,4 +18,5 @@ export type ServerMessage =
   | { type: 'peer-joined'; deviceId?: string }
   | { type: 'peer-left'; deviceId?: string }
   | { type: 'signal'; payload: unknown; from?: string }
+  | { type: 'ping' }
   | { type: 'error'; message: string };
