@@ -137,19 +137,28 @@ class JoinRateLimiter {
   }
 }
 
-/** One IPv6 customer may hold up to a /48, so its addresses count as one client. IPv4, mapped or not, is left as it is. */
+/** One IPv6 customer may hold up to a /48, so its addresses count as one client. An IPv4-mapped address counts as the IPv4 one. */
 function rateLimitKey(address: string): string {
-  if (!isIPv6(address) || address.includes('.')) return address;
-  const [head = '', tail] = address.split('::');
+  if (!isIPv6(address)) return address;
+  const [head = '', tail] = address
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_match, a, b, c, d) =>
+      [Number(a) * 256 + Number(b), Number(c) * 256 + Number(d)].map((group) => group.toString(16)).join(':'),
+    )
+    .split('::');
   const groups = head === '' ? [] : head.split(':');
   if (tail !== undefined) {
     const tailGroups = tail === '' ? [] : tail.split(':');
     while (groups.length + tailGroups.length < 8) groups.push('0');
     groups.push(...tailGroups);
   }
-  return groups
+  const values = groups.map((group) => parseInt(group, 16));
+  if (values.slice(0, 5).every((value) => value === 0) && values[5] === 0xffff) {
+    return values.slice(6).flatMap((value) => [value >> 8, value & 0xff]).join('.');
+  }
+  return values
     .slice(0, 3)
-    .map((group) => parseInt(group, 16).toString(16))
+    .map((value) => value.toString(16))
     .join(':');
 }
 
