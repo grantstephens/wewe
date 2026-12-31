@@ -639,6 +639,81 @@ describe('pairing-code aliases', () => {
   });
 });
 
+describe('proven ids', () => {
+  // From `printf 'monitor-secret' | sha256sum`, and the same for 'parent-secret'.
+  const MONITOR = { room: 'se1f271b523fa3572104fa3e1ebe6284', secret: 'monitor-secret' };
+  const PARENT = { deviceId: 's4c255446cdbf6d513f275f0a5d5ccfe', secret: 'parent-secret' };
+  const refused = { type: 'error', message: 'wrong-secret' };
+  let server: RunningServer;
+
+  beforeEach(async () => {
+    server = await startServer();
+  });
+
+  afterEach(async () => {
+    await server.close();
+  });
+
+  test('a former guest cannot take the Monitor\'s place while it is away', async () => {
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: MONITOR.room, role: 'parent', deviceId: 'dev-1' });
+    await parent.next(); // joined
+
+    for (const secret of [undefined, '', 'a guess', MONITOR.room]) {
+      const guest = await TestClient.connect(server.url);
+      guest.send({ type: 'join', room: MONITOR.room, role: 'monitor', secret });
+      await expect(guest.next()).resolves.toEqual(refused);
+    }
+
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', role: 'monitor', ...MONITOR });
+    await expect(monitor.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'peer-joined', deviceId: 'dev-1' });
+    // The Parent heard about the real Monitor and nobody before it.
+    await expect(parent.next()).resolves.toEqual({ type: 'peer-joined' });
+
+    await parent.close();
+    await monitor.close();
+  });
+
+  test('a Monitor cannot use a Parent\'s id, nor push that Parent out', async () => {
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', role: 'monitor', ...MONITOR });
+    await monitor.next(); // joined
+    monitor.send({ type: 'set-alias', alias: '482913' });
+
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: '482913', role: 'parent', ...PARENT });
+    await expect(parent.next()).resolves.toEqual({ type: 'joined', role: 'parent', room: MONITOR.room });
+    await parent.next(); // peer-joined
+    // The id is all the Monitor is told.
+    await expect(monitor.next()).resolves.toEqual({ type: 'peer-joined', deviceId: PARENT.deviceId });
+
+    const impostor = await TestClient.connect(server.url);
+    impostor.send({ type: 'join', room: MONITOR.room, role: 'parent', deviceId: PARENT.deviceId });
+    await expect(impostor.next()).resolves.toEqual(refused);
+
+    parent.send({ type: 'signal', payload: 'still here' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'signal', payload: 'still here', from: PARENT.deviceId });
+
+    await parent.close();
+    await monitor.close();
+  });
+
+  test('older ids still need no secret', async () => {
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: '0123456789abcdef0123456789abcdef', role: 'monitor' });
+    await expect(monitor.next()).resolves.toEqual({ type: 'joined', role: 'monitor' });
+    await monitor.close();
+  });
+
+  test('refuses a secret that is not a string', async () => {
+    const client = await TestClient.connect(server.url);
+    client.sendRaw(JSON.stringify({ type: 'join', room: MONITOR.room, role: 'monitor', secret: ['monitor-secret'] }));
+    await expect(client.next()).resolves.toEqual({ type: 'error', message: 'invalid-message' });
+  });
+});
+
 describe('dead connections', () => {
   const HEARTBEAT_MS = 50;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
