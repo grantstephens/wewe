@@ -712,6 +712,7 @@ void WeweMonitor::start_signaling_() {
   wewe_identity_t identity;
   if (wewe_storage_get_or_create_identity(&identity) != 0) {
     ESP_LOGE(TAG, "No Monitor identity, so nothing can connect");
+    g_state.send_task_running = false;
     this->mark_failed();
     return;
   }

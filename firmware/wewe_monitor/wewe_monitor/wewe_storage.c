@@ -53,20 +53,27 @@ static int derive_room_id(wewe_identity_t *identity) {
     return 0;
 }
 
+static esp_err_t erase_if_present(nvs_handle_t handle, const char *key) {
+    esp_err_t err = nvs_erase_key(handle, key);
+    return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : err;
+}
+
 static esp_err_t create_secret(nvs_handle_t handle, char *out) {
     uint8_t bytes[WEWE_SECRET_HEX_LEN / 2];
     esp_fill_random(bytes, sizeof(bytes));
     to_hex(bytes, sizeof(bytes), out);
 
-    /* Before the secret is stored, so that losing power here just repeats this. */
-    for (int i = 0; i < MAX_AUTHORIZED; i++) {
+    /* Before the secret is stored, so that a failure or losing power here just
+     * repeats this on the next boot, and no old listener stays authorized. */
+    esp_err_t err = erase_if_present(handle, KEY_OLD_ROOM_ID);
+    for (int i = 0; i < MAX_AUTHORIZED && err == ESP_OK; i++) {
         char key[8];
         snprintf(key, sizeof(key), "auth%d", i);
-        nvs_erase_key(handle, key);
+        err = erase_if_present(handle, key);
     }
-    nvs_erase_key(handle, KEY_OLD_ROOM_ID);
-
-    esp_err_t err = nvs_set_str(handle, KEY_SECRET, out);
+    if (err == ESP_OK) {
+        err = nvs_set_str(handle, KEY_SECRET, out);
+    }
     return err == ESP_OK ? nvs_commit(handle) : err;
 }
 
