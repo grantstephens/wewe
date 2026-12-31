@@ -521,6 +521,9 @@ describe('per-IP join rate limiting', () => {
     ['behind a trusted proxy, each client has its own budget', true, ['203.0.113.1', '203.0.113.2'], 'joined'],
     ['behind a trusted proxy, forged earlier entries do not buy a new budget', true, ['10.0.0.1, 203.0.113.1', '10.0.0.2, 203.0.113.1'], 'error'],
     ['without a trusted proxy, the header is ignored', false, ['203.0.113.1', '203.0.113.2'], 'error'],
+    ['addresses in one IPv6 /48 share a budget', true, ['2001:db8:0:1::1', '2001:DB8::2:a:b:c:d'], 'error'],
+    ['different IPv6 /48s have their own', true, ['2001:db8:1::1', '2001:db8:2::1'], 'joined'],
+    ['IPv4 clients of a dual-stack socket have their own', true, ['::ffff:203.0.113.1', '::ffff:203.0.113.2'], 'joined'],
   ])('%s', async (_name, trustProxy, [firstHeader, secondHeader], outcome) => {
     const server = await startServer({ rateLimitMax: 1, trustProxy });
 
