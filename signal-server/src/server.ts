@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isIPv6 } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { isClientMessage, type ErrorReason, type Role, type ServerMessage } from './protocol';
@@ -51,7 +52,7 @@ export interface SignalingServerOptions {
    */
   roomTtlMs?: number;
   /**
-   * Max `join` attempts one remote address may make within
+   * Max `join` attempts one remote address (an IPv6 /48 counts as one) may make within
    * `rateLimitWindowMs` before further attempts are rejected with
    * `rate-limited`. Raises the cost of brute-forcing the six-digit alias
    * space from "instant" to impractical for a single source.
@@ -134,6 +135,31 @@ class JoinRateLimiter {
       if (now - entry.windowStartMs >= this.windowMs) this.windows.delete(address);
     }
   }
+}
+
+/** One IPv6 customer may hold up to a /48, so its addresses count as one client. An IPv4-mapped address counts as the IPv4 one. */
+function rateLimitKey(address: string): string {
+  if (!isIPv6(address)) return address;
+  const [head = '', tail] = address
+    .replace(/%.*$/, '')
+    .replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/, (_match, a, b, c, d) =>
+      [Number(a) * 256 + Number(b), Number(c) * 256 + Number(d)].map((group) => group.toString(16)).join(':'),
+    )
+    .split('::');
+  const groups = head === '' ? [] : head.split(':');
+  if (tail !== undefined) {
+    const tailGroups = tail === '' ? [] : tail.split(':');
+    while (groups.length + tailGroups.length < 8) groups.push('0');
+    groups.push(...tailGroups);
+  }
+  const values = groups.map((group) => parseInt(group, 16));
+  if (values.slice(0, 5).every((value) => value === 0) && values[5] === 0xffff) {
+    return values.slice(6).flatMap((value) => [value >> 8, value & 0xff]).join('.');
+  }
+  return values
+    .slice(0, 3)
+    .map((value) => value.toString(16))
+    .join(':');
 }
 
 /** The address a join is counted against — see `SignalingServerOptions.trustProxy`. */
@@ -265,7 +291,7 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   }
 
   wss.on('connection', (socket, request: IncomingMessage) => {
-    const remoteAddress = clientAddress(request, options.trustProxy ?? false);
+    const remoteAddress = rateLimitKey(clientAddress(request, options.trustProxy ?? false));
     let joinedRoom: string | null = null;
     let joinedRole: Role | null = null;
     let joinedDeviceId: string | null = null;

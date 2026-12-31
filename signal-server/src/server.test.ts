@@ -521,6 +521,12 @@ describe('per-IP join rate limiting', () => {
     ['behind a trusted proxy, each client has its own budget', true, ['203.0.113.1', '203.0.113.2'], 'joined'],
     ['behind a trusted proxy, forged earlier entries do not buy a new budget', true, ['10.0.0.1, 203.0.113.1', '10.0.0.2, 203.0.113.1'], 'error'],
     ['without a trusted proxy, the header is ignored', false, ['203.0.113.1', '203.0.113.2'], 'error'],
+    ['addresses in one IPv6 /48 share a budget', true, ['2001:db8:0:1::1', '2001:DB8::2:a:b:c:d'], 'error'],
+    ['different IPv6 /48s have their own', true, ['2001:db8:1::1', '2001:db8:2::1'], 'joined'],
+    ['IPv4 clients of a dual-stack socket have their own', true, ['::ffff:203.0.113.1', '::ffff:203.0.113.2'], 'joined'],
+    ['so do IPv4-mapped addresses written in hex', true, ['::ffff:cb00:7101', '::ffff:cb00:7102'], 'joined'],
+    ['one IPv4 address shares a budget however it is written', true, ['::FFFF:203.0.113.1', '203.0.113.1'], 'error'],
+    ['a hex mapped address is the same IPv4 client', true, ['0:0:0:0:0:ffff:cb00:7101', '203.0.113.1'], 'error'],
   ])('%s', async (_name, trustProxy, [firstHeader, secondHeader], outcome) => {
     const server = await startServer({ rateLimitMax: 1, trustProxy });
 
