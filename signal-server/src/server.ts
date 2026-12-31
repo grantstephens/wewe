@@ -175,8 +175,12 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
   const heartbeat = setInterval(() => {
     rateLimiter.prune();
     for (const socket of wss.clients) {
-      if (alive.delete(socket)) socket.ping();
-      else socket.terminate();
+      if (alive.delete(socket)) {
+        socket.ping();
+        send(socket, { type: 'ping' });
+      } else {
+        socket.terminate();
+      }
     }
   }, options.heartbeatMs ?? DEFAULT_HEARTBEAT_MS);
   heartbeat.unref?.();

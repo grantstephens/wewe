@@ -36,6 +36,8 @@ One WebSocket connection per client. Every message is a JSON object with a
   safe to start sending `signal` messages.
 - `{ type: "peer-left" }` — the other role disconnected.
 - `{ type: "signal", payload }` — a `signal` message relayed from the other peer.
+- `{ type: "ping" }` — sent with every heartbeat (see "Dead connections"); no
+  reply is expected.
 - `{ type: "error", message }` — the connection is about to close (see
   `message` for why: `"role-taken"`, `"must-join-first"`, `"invalid-message"`,
   `"room-expired"`, `"rate-limited"`).
@@ -78,4 +80,5 @@ networks.
 Every connection is pinged (`heartbeatMs`, default 30 seconds) and terminated
 if it has not answered by the next ping, so a peer that silently dropped off
 the network frees its role. The pings also keep idle connections open through
-proxies.
+proxies. A `ping` message goes out alongside, so a client can tell from its
+absence that its own network has gone.

@@ -44,6 +44,11 @@ export interface PeerLeftMessage {
   deviceId?: string;
 }
 
+/** Sent with every heartbeat: WebSocket's own ping frames are invisible to app code, which needs to notice when they stop. */
+export interface PingMessage {
+  type: 'ping';
+}
+
 export type ErrorReason = 'role-taken' | 'must-join-first' | 'invalid-message' | 'room-expired' | 'rate-limited';
 
 export interface ErrorMessage {
@@ -58,7 +63,13 @@ export interface ServerSignalMessage {
   from?: string;
 }
 
-export type ServerMessage = JoinedMessage | PeerJoinedMessage | PeerLeftMessage | ErrorMessage | ServerSignalMessage;
+export type ServerMessage =
+  | JoinedMessage
+  | PeerJoinedMessage
+  | PeerLeftMessage
+  | ErrorMessage
+  | ServerSignalMessage
+  | PingMessage;
 
 /** An alias is a displayed pairing code. Anything looser could be spelled like another Monitor's room id and capture its Parents' rejoins. */
 const ALIAS_PATTERN = /^\d{6}$/;

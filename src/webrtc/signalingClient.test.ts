@@ -304,3 +304,36 @@ describe('SignalingClient — while the relay is unreachable', () => {
     expect(sockets[0]!.sent).toEqual([]);
   });
 });
+
+describe('SignalingClient — a network that dies without closing the socket', () => {
+  const BEAT_MS = 30_000;
+
+  it('reconnects once the relay\'s pings stop', () => {
+    const { factory, sockets } = fakeFactory();
+    const client = new SignalingClient('ws://relay.example.com', factory);
+    client.connect('482913', 'parent', {}).catch(() => {});
+    joinSocket(sockets[0]!);
+    for (let beat = 0; beat < 5; beat += 1) {
+      jest.advanceTimersByTime(BEAT_MS);
+      sockets[0]!.simulateMessage({ type: 'ping' });
+    }
+    expect(sockets).toHaveLength(1);
+
+    jest.advanceTimersByTime(BEAT_MS * 3);
+    expect(sockets).toHaveLength(2);
+    joinSocket(sockets[1]!);
+    client.close();
+    jest.advanceTimersByTime(BEAT_MS * 3);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('leaves the connection alone when the relay never pings', () => {
+    const { factory, sockets } = fakeFactory();
+    const client = new SignalingClient('ws://relay.example.com', factory);
+    client.connect('482913', 'parent', {}).catch(() => {});
+    joinSocket(sockets[0]!);
+
+    jest.advanceTimersByTime(BEAT_MS * 20);
+    expect(sockets).toHaveLength(1);
+  });
+});
