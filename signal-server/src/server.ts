@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIPv6 } from 'node:net';
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { isClientMessage, type ErrorReason, type Role, type ServerMessage } from './protocol';
+import { isClientMessage, ownsId, type ErrorReason, type Role, type ServerMessage } from './protocol';
 
 /**
  * A room holds at most one Monitor and any number of Parents, each keyed by
@@ -323,6 +323,11 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
         }
         if (!rateLimiter.attempt(remoteAddress)) {
           closeWithError(socket, 'rate-limited');
+          return;
+        }
+        const claimedId = parsed.role === 'monitor' ? parsed.room : (parsed.deviceId as string);
+        if (!ownsId(claimedId, parsed.secret)) {
+          closeWithError(socket, 'wrong-secret');
           return;
         }
 

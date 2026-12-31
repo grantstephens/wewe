@@ -21,9 +21,10 @@ One WebSocket connection per client. Every message is a JSON object with a
 
 **Client → server**
 
-- `{ type: "join", room: string, role: "monitor" | "parent" }` — must be the
-  first message. `room` is the pairing code (or any shared secret both ends
-  agree on out of band).
+- `{ type: "join", room: string, role: "monitor" | "parent", deviceId?: string, secret?: string }`
+  — must be the first message. A Monitor joins the room it owns; a Parent joins
+  that room or a live pairing code for it, and must send its `deviceId`. See
+  "Proven ids" for `secret`.
 - `{ type: "signal", payload: unknown }` — forwarded verbatim to the other
   peer in the room, once both are joined. `payload` is whatever
   `RTCSessionDescriptionInit`/`RTCIceCandidateInit` (or a small wrapper
@@ -40,10 +41,28 @@ One WebSocket connection per client. Every message is a JSON object with a
   reply is expected.
 - `{ type: "error", message }` — the connection is about to close (see
   `message` for why: `"role-taken"`, `"must-join-first"`, `"invalid-message"`,
-  `"room-expired"`, `"rate-limited"`).
+  `"room-expired"`, `"rate-limited"`, `"wrong-secret"`).
 
 A room holds at most one `monitor` and one `parent`. A second socket trying
 to take an already-occupied role is rejected with `role-taken`.
+
+## Proven ids
+
+Every device that pairs is told the Monitor's room, and the Monitor is told each
+Parent's `deviceId`, so knowing an id must not be enough to use it. A client
+therefore keeps a random secret and derives its id from it:
+
+```
+id = "s" + first 31 hex digits of SHA-256(secret)
+```
+
+A Monitor joining a room of that form, or a Parent joining with a `deviceId` of
+that form, must send the matching `secret`, or it gets `wrong-secret`. The secret
+is never passed on, and the relay keeps nothing: it only recomputes the hash.
+
+Any other id is accepted without a secret, as it always was, so older apps and
+firmware keep working. A relay older than this ignores `secret`: clients still
+work through it, but without the protection.
 
 ## Health check
 
