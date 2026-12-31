@@ -17,6 +17,8 @@ export interface PairedMonitor {
   addedAt: string;
   /** True to silence both the cry beep and the disconnect beep for this monitor specifically — still requires the global Settings toggle to be on for any monitor to beep at all; this is a per-monitor opt-out, not an independent on-switch. Undefined (never set) means not muted. */
   beepsMuted?: boolean;
+  /** What this device proves itself with to this monitor alone; the monitor only ever sees the id derived from it. Undefined for a pairing older than this field, which still uses `getOrCreateDeviceId`. */
+  deviceSecret?: string;
 }
 
 /**
@@ -54,6 +56,9 @@ export interface Store {
   /** authorizeListener remembers a deviceId as authorized. Calling it again for an already-authorized deviceId is not an error. */
   authorizeListener(deviceId: string): Promise<void>;
 
+  /** forgetListeners drops every authorization, so each listener has to be let in again. */
+  forgetListeners(): Promise<void>;
+
   /** close releases the underlying resources. */
   close(): Promise<void>;
 }
@@ -63,8 +68,8 @@ export const SETTINGS_KEYS = {
   signalingServerUrl: 'signalingServerUrl',
   noiseGateSensitivity: 'noiseGateSensitivity',
   deviceId: 'deviceId',
-  /** This install's persistent, never-displayed relay room id when acting as a Monitor — see `getOrCreateMonitorRoomId`. */
-  monitorRoomId: 'monitorRoomId',
+  /** What this install's relay room id is derived from when acting as a Monitor; never displayed or logged — see `getOrCreateMonitorSecret`. */
+  monitorSecret: 'monitorSecret',
   /** This install's current display name when acting as a Monitor — see `getOrCreateMonitorName`/`setMonitorName` in `src/domain/monitorName.ts`. */
   monitorName: 'monitorName',
   /** 'true'/'false'; null (never set) defaults to enabled — see Parent app alerts spec. */

@@ -68,6 +68,7 @@ test('SqliteStore: opening a database with the pre-rework lastPairingCode column
       roomId: 'stable-room-2',
       addedAt: '2026-09-20T08:00:00Z',
       beepsMuted: true,
+      deviceSecret: 'secret-1',
     };
     await store.addMonitor(updated);
     await expect(store.monitors()).resolves.toEqual([updated]);

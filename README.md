@@ -154,6 +154,10 @@ device. Uninstalling the app deletes them. There is no cloud account, no sync, a
 audio ever leaves either device except peer-to-peer to whichever phone/ESP32 you paired
 with.
 
+Each Monitor also keeps a secret there that only the relay is ever sent, so that a phone
+you once paired with cannot pose as your Monitor. Updating a Monitor from v1.0.0 or
+earlier creates one, after which every phone listening to it has to pair again, once.
+
 ## Status
 
 Phone-to-phone monitoring is implemented and covered by the automated test suite

@@ -180,7 +180,7 @@ export function ParentSessionsProvider({ children }: { children: React.ReactNode
       };
 
       const session = new ParentSession(
-        { signalingUrl: relayUrl, room: monitor.roomId, deviceId },
+        { signalingUrl: relayUrl, room: monitor.roomId, deviceId, deviceSecret: monitor.deviceSecret },
         {
           onConnectionStateChange: (connectionState) => {
             const { next, fireLostAlert } = applyConnectionStateChange(

@@ -68,6 +68,7 @@ export class SignalingClient {
   private room = '';
   private role: Role = 'parent';
   private deviceId: string | undefined;
+  private secret: string | undefined;
   private handlers: SignalingHandlers = {};
 
   constructor(
@@ -75,11 +76,16 @@ export class SignalingClient {
     private readonly webSocketFactory: WebSocketFactory = defaultWebSocketFactory,
   ) {}
 
-  /** Opens the connection and joins `room` under `role` (with `deviceId` when role is 'parent'). Resolves once the relay acknowledges the join. */
-  connect(room: string, role: Role, handlers: SignalingHandlers, deviceId?: string): Promise<void> {
+  /**
+   * Opens the connection and joins `room` under `role` (with `deviceId` when role is 'parent').
+   * `secret` is what `room` (Monitor) or `deviceId` (Parent) was derived from, if anything.
+   * Resolves once the relay acknowledges the join.
+   */
+  connect(room: string, role: Role, handlers: SignalingHandlers, deviceId?: string, secret?: string): Promise<void> {
     this.room = room;
     this.role = role;
     this.deviceId = deviceId;
+    this.secret = secret;
     this.handlers = handlers;
     this.explicitlyClosed = false;
     return this.attemptConnect();
@@ -93,7 +99,7 @@ export class SignalingClient {
 
     socket.onopen = () => {
       this.open = true;
-      this.send({ type: 'join', room: this.room, role: this.role, deviceId: this.deviceId });
+      this.send({ type: 'join', room: this.room, role: this.role, deviceId: this.deviceId, secret: this.secret });
     };
 
     socket.onmessage = (event) => {

@@ -204,6 +204,19 @@ describe('MonitorSession — a listener re-joining', () => {
   });
 });
 
+describe('MonitorSession — identity', () => {
+  it('joins the room made from its secret, and proves it with that secret', async () => {
+    (mediaDevices.getUserMedia as jest.Mock).mockResolvedValue({ getAudioTracks: () => [], getTracks: () => [] });
+    const connect = jest.spyOn(SignalingClient.prototype, 'connect').mockResolvedValue();
+    const store = { getSetting: jest.fn().mockResolvedValue('monitor-secret') } as unknown as Store;
+    const session = new MonitorSession({ signalingUrl: 'wss://example.invalid' }, store);
+    await session.start();
+    expect(connect).toHaveBeenCalledWith('se1f271b523fa3572104fa3e1ebe6284', 'monitor', expect.anything(), undefined, 'monitor-secret');
+    session.stop();
+    connect.mockRestore();
+  });
+});
+
 describe('MonitorSession — stopped while still starting', () => {
   it('releases the mic and never joins the room', async () => {
     const track = { enabled: true, stop: jest.fn() };

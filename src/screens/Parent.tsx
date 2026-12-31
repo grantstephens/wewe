@@ -5,6 +5,7 @@ import { Button, Chip, List, Surface, Text, useTheme } from 'react-native-paper'
 import QRCode from 'react-native-qrcode-svg';
 
 import { useParentSessions, type ParentSessionState } from '../ParentSessionsContext';
+import { isProvenId } from '../domain/deviceId';
 import { pairingUri } from '../domain/pairing';
 import type { ActivityEvent } from '../domain/activityLog';
 import type { RootStackParamList } from '../navigation';
@@ -18,7 +19,10 @@ function statusText(state: ParentSessionState): string {
   if (state.rejected !== null) return 'Not let in yet — ask someone already connected to invite this device.';
   if (state.reconnecting !== null) return `Reconnecting to relay (attempt ${state.reconnecting})…`;
   if (state.connectTimedOut && state.connectionState !== 'connected') {
-    return "Couldn't reach that monitor. Check it's still running and try again.";
+    // Updating a Monitor from a version without a secret moves it to a new room.
+    return isProvenId(state.monitor.roomId)
+      ? "Couldn't reach that monitor. Check it's still running and try again."
+      : "Couldn't reach that monitor. Check it's still running. If wewe was updated on it, remove it from the home screen and pair again.";
   }
   if (state.connectionState === 'connected') return 'Connected';
   return `Connection: ${state.connectionState}`;

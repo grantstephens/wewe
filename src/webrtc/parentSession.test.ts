@@ -123,6 +123,30 @@ describe('ParentSession — setListenRequest', () => {
   });
 });
 
+describe('ParentSession — identity', () => {
+  it.each([
+    ['its secret, under the id made from it', 'parent-secret', 's4c255446cdbf6d513f275f0a5d5ccfe'],
+    ['its old id for a monitor paired before there were secrets', undefined, 'device-1'],
+  ])('joins with %s', async (_name, deviceSecret, expectedId) => {
+    const connect = jest.spyOn(SignalingClient.prototype, 'connect').mockResolvedValue();
+    const session = new ParentSession({ signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1', deviceSecret });
+    await session.start();
+    expect(connect).toHaveBeenCalledWith('room-1', 'parent', expect.anything(), expectedId, deviceSecret);
+    session.stop();
+    connect.mockRestore();
+  });
+
+  it('never joins if stopped while still starting', async () => {
+    const connect = jest.spyOn(SignalingClient.prototype, 'connect').mockResolvedValue();
+    const session = new ParentSession({ signalingUrl: 'wss://example.invalid', room: 'room-1', deviceId: 'device-1', deviceSecret: 'parent-secret' });
+    const starting = session.start();
+    session.stop();
+    await starting;
+    expect(connect).not.toHaveBeenCalled();
+    connect.mockRestore();
+  });
+});
+
 describe('ParentSession — the Monitor leaving', () => {
   beforeEach(() => {
     mockPeerConnectionInstances.length = 0;

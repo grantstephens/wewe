@@ -1,11 +1,12 @@
 import { mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import type { MediaStream } from 'react-native-webrtc';
 
-import { getOrCreateMonitorRoomId } from '../domain/deviceId';
+import { getOrCreateMonitorSecret } from '../domain/deviceId';
 import { decideListener, InviteMode } from '../domain/inviteMode';
 import { getOrCreateMonitorName, setMonitorName } from '../domain/monitorName';
 import { generatePairingCode } from '../domain/pairing';
 import type { Store } from '../domain/store';
+import { generateSecret, provenId } from '../platform/secrets';
 import {
   handleIncomingSdp,
   IceCandidateQueue,
@@ -17,7 +18,7 @@ import {
   isSetMonitorNameSignal,
 } from './peerConnectionHelpers';
 import { DEFAULT_ICE_SERVERS } from './rtcConfig';
-import { SignalingClient } from './signalingClient';
+import { SignalingClient, type SignalingHandlers } from './signalingClient';
 
 export interface MonitorSessionOptions {
   signalingUrl: string;
@@ -66,9 +67,10 @@ interface Peer {
  * gets an application-level signal, not a relay-level one, because the
  * relay never learns who's authorized in the first place.
  *
- * Joins its own persistent, never-displayed room (`getOrCreateMonitorRoomId`)
- * directly — the displayed six-digit code is a short-lived relay *alias* for
- * that room (`SignalingClient.setAlias`), not the room itself, per
+ * Joins its own persistent, never-displayed room (derived from
+ * `getOrCreateMonitorSecret`) directly — the displayed six-digit code is a
+ * short-lived relay *alias* for that room (`SignalingClient.setAlias`), not the
+ * room itself, per
  * docs/superpowers/specs/2026-09-25-ephemeral-rotating-pairing-codes-design.md.
  * `rearmInvite` generates a fresh code and a fresh `INVITE_WINDOW_MS` window
  * every time it's called; letting that window elapse closes invite mode for
@@ -106,7 +108,8 @@ export class MonitorSession {
   /** Requests the mic and joins this install's own persistent room. Call once; call `stop()` before starting again. */
   async start(): Promise<void> {
     this.localStream = (await mediaDevices.getUserMedia({ audio: true })) as MediaStream;
-    const roomId = await getOrCreateMonitorRoomId(this.store);
+    const secret = await getOrCreateMonitorSecret(this.store, generateSecret);
+    const roomId = await provenId(secret);
     this.currentName = await getOrCreateMonitorName(this.store);
     this.events.onMonitorNameChange?.(this.currentName);
     if (this.stopped) {
@@ -115,7 +118,7 @@ export class MonitorSession {
       return;
     }
 
-    await this.signaling.connect(roomId, 'monitor', {
+    const handlers: SignalingHandlers = {
       onPeerJoined: (deviceId) => {
         if (deviceId === undefined) return;
         this.handlePeerJoined(deviceId).catch(() => {
@@ -149,7 +152,8 @@ export class MonitorSession {
         }
       },
       onError: (message) => this.events.onError?.(message),
-    });
+    };
+    await this.signaling.connect(roomId, 'monitor', handlers, undefined, secret);
   }
 
   /** Generates a fresh pairing code, registers it as a relay alias for this room, opens this device's own invite-mode hold, and starts a fresh `INVITE_WINDOW_MS` countdown. Call after `start()` resolves, and again whenever the user explicitly asks to re-open pairing. Always shows the new code on this device's own screen — an explicit local action, unlike a remote Parent's invite request. */

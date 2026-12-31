@@ -9,7 +9,7 @@
 export type Role = 'monitor' | 'parent';
 
 export type ClientMessage =
-  | { type: 'join'; room: string; role: Role; deviceId?: string }
+  | { type: 'join'; room: string; role: Role; deviceId?: string; secret?: string }
   | { type: 'signal'; payload: unknown; to?: string }
   | { type: 'set-alias'; alias: string };
 

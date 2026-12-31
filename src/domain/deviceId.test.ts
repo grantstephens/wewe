@@ -1,4 +1,4 @@
-import { generateDeviceId, getOrCreateDeviceId, getOrCreateMonitorRoomId } from './deviceId';
+import { generateDeviceId, getOrCreateDeviceId, getOrCreateMonitorSecret } from './deviceId';
 import { SETTINGS_KEYS, type Store } from './store';
 
 function fakeStore(initial: Record<string, string> = {}): Store {
@@ -15,6 +15,7 @@ function fakeStore(initial: Record<string, string> = {}): Store {
     },
     isListenerAuthorized: async () => false,
     authorizeListener: async () => {},
+    forgetListeners: jest.fn(async () => {}),
     close: async () => {},
   };
 }
@@ -56,30 +57,19 @@ describe('getOrCreateDeviceId', () => {
   });
 });
 
-describe('getOrCreateMonitorRoomId', () => {
-  test('generates and persists one on first use', async () => {
-    const store = fakeStore();
-    const id = await getOrCreateMonitorRoomId(store);
-    expect(id).toMatch(/^[0-9a-f]{32}$/);
-    await expect(store.getSetting(SETTINGS_KEYS.monitorRoomId)).resolves.toBe(id);
+describe('getOrCreateMonitorSecret', () => {
+  test('an older install gets one, and forgets the listeners it had let in', async () => {
+    const store = fakeStore({ monitorRoomId: 'old-room' });
+    await expect(getOrCreateMonitorSecret(store, async () => 'new-secret')).resolves.toBe('new-secret');
+    expect(store.forgetListeners).toHaveBeenCalledTimes(1);
   });
 
-  test('returns the same id on every subsequent call', async () => {
+  test('keeps the secret and the listeners from then on', async () => {
     const store = fakeStore();
-    const first = await getOrCreateMonitorRoomId(store);
-    const second = await getOrCreateMonitorRoomId(store);
-    expect(second).toBe(first);
-  });
-
-  test('returns an already-persisted id without generating a new one', async () => {
-    const store = fakeStore({ [SETTINGS_KEYS.monitorRoomId]: 'existing-room-id' });
-    await expect(getOrCreateMonitorRoomId(store)).resolves.toBe('existing-room-id');
-  });
-
-  test('is independent of the Parent-side deviceId, even in the same store', async () => {
-    const store = fakeStore();
-    const deviceId = await getOrCreateDeviceId(store);
-    const roomId = await getOrCreateMonitorRoomId(store);
-    expect(roomId).not.toBe(deviceId);
+    let made = 0;
+    const generate = async () => `secret-${(made += 1)}`;
+    await getOrCreateMonitorSecret(store, generate);
+    await expect(getOrCreateMonitorSecret(store, generate)).resolves.toBe('secret-1');
+    expect(store.forgetListeners).toHaveBeenCalledTimes(1);
   });
 });

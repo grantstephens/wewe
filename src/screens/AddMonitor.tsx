@@ -9,6 +9,7 @@ import { DEFAULT_SIGNALING_SERVER_URL, SETTINGS_KEYS, type PairedMonitor } from 
 import { formatTimestamp } from '../domain/timestamp';
 import type { RootStackParamList } from '../navigation';
 import { DiscoveryScanner, type DiscoveredMonitor } from '../platform/discovery';
+import { generateSecret } from '../platform/secrets';
 import { useWewe } from '../WeweContext';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
@@ -55,6 +56,7 @@ export function AddMonitorScreen({ navigation }: Props) {
         label,
         roomId: code,
         addedAt: formatTimestamp(new Date()),
+        deviceSecret: await generateSecret(),
       };
       await store.addMonitor(monitor);
       bump();

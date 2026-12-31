@@ -1,6 +1,7 @@
 import { mediaDevices, RTCPeerConnection } from 'react-native-webrtc';
 import type { MediaStream } from 'react-native-webrtc';
 
+import { provenId } from '../platform/secrets';
 import {
   handleIncomingSdp,
   IceCandidateQueue,
@@ -23,8 +24,10 @@ export interface ParentSessionOptions {
   signalingUrl: string;
   /** The relay room to join — either a still-live rotating pairing code (first-time pairing) or a Monitor's stable, persistent roomId (every reconnect after that). ParentSession treats both identically; only the caller knows which kind of value this is. */
   room: string;
-  /** This install's persistent device identifier — see src/domain/deviceId.ts. Lets the Monitor recognize a reconnect versus a new device. */
+  /** This install's persistent device identifier — see src/domain/deviceId.ts. Lets the Monitor recognize a reconnect versus a new device. Unused when there is a `deviceSecret`. */
   deviceId: string;
+  /** See PairedMonitor.deviceSecret. */
+  deviceSecret?: string;
   iceServers?: RTCIceServer[];
 }
 
@@ -76,6 +79,12 @@ export class ParentSession {
   }
 
   async start(): Promise<void> {
+    const { deviceSecret } = this.options;
+    let { deviceId } = this.options;
+    if (deviceSecret !== undefined) {
+      deviceId = await provenId(deviceSecret);
+      if (this.stopped) return;
+    }
     this.setupPeerConnection();
     await this.signaling.connect(
       this.options.room,
@@ -98,7 +107,8 @@ export class ParentSession {
           if (room !== undefined) this.events.onRoomResolved?.(room);
         },
       },
-      this.options.deviceId,
+      deviceId,
+      deviceSecret,
     );
   }
 

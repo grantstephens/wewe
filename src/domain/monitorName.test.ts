@@ -15,6 +15,7 @@ function fakeStore(initial: Record<string, string> = {}): Store {
     },
     isListenerAuthorized: async () => false,
     authorizeListener: async () => {},
+    forgetListeners: async () => {},
     close: async () => {},
   };
 }

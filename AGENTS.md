@@ -63,7 +63,7 @@ Layered, dependencies pointing inward, same convention as DriveWell.
 |---|---|
 | `src/domain` | Pure TypeScript, no React/Expo imports, runs in plain Node Jest: `NoiseGate` (adaptive-threshold streaming gate), `CryAlertClassifier` (Parent-side alert heuristic), `pairing.ts` (code generation/validation, QR URI encode/decode), `activityLog.ts`, `store.ts` (the `Store` interface + `SETTINGS_KEYS`), `timestamp.ts`. |
 | `src/webrtc` | `signalingClient.ts` (the app-side half of `signal-server`'s room protocol), `peerConnectionHelpers.ts` (ICE candidate queueing, the shared `handleIncomingSdp` both sessions use so either side can renegotiate — see its doc comment), `monitorSession.ts`, `parentSession.ts`. Neither session file imports React; they're plain classes constructed and driven from screens. |
-| `src/platform` | The parts that differ per build target: `micLevel.ts` (expo-audio metering tap, separate from the WebRTC track — see its doc comment for why two capture paths exist), `discovery.ts` (mDNS via react-native-zeroconf, UX sugar only, never the only pairing path), `alerts.ts` (notifications + vibration), `foregroundService.ts` (persistent Android foreground-service notification — see the "unverified" note below). |
+| `src/platform` | The parts that differ per build target: `secrets.ts` (secrets and the ids derived from them, via expo-crypto), `micLevel.ts` (expo-audio metering tap, separate from the WebRTC track — see its doc comment for why two capture paths exist), `discovery.ts` (mDNS via react-native-zeroconf, UX sugar only, never the only pairing path), `alerts.ts` (notifications + vibration), `foregroundService.ts` (persistent Android foreground-service notification — see the "unverified" note below). |
 | `src/storage` | `SqliteStore` (via `expo-sqlite`/`node:sqlite`), held to `storeContract.ts`'s behavioural contract. |
 | `src/screens` | Home, Monitor, Parent, AddMonitor, Settings. |
 | `src/theme.ts` | MD3 theme via `@material/material-color-utilities`, same pattern as DriveWell — seed color is the app icon's night-navy, not a leaf green. |
@@ -107,6 +107,14 @@ Layered, dependencies pointing inward, same convention as DriveWell.
   have its offer incorrectly treated as a restart here. If you add one, either make it
   also always rebuild its peer on restart (matching the existing assumption), or narrow
   this teardown to an actual DTLS-fingerprint change instead of "any offer".
+- **An id a peer is told must not be enough to join as its owner.** A Monitor's room and
+  a Parent's per-monitor `deviceId` are hashes of secrets (`provenId`), and the relay
+  wants the secret before it lets anyone join under one. The secret goes to the relay
+  only: never to a peer, a log or the screen. The format is shared by
+  `src/platform/secrets.ts`, `signal-server/src/protocol.ts` and the firmware's
+  `wewe_storage.c`, and stays at 32 characters because that is what an ESP32 Monitor in
+  the field can store. Older, plain-hex ids must keep working without a secret: v1.0.0
+  and older firmware still use them.
 - **The signaling relay has a convenience default, not a hard requirement.**
   `SETTINGS_KEYS.signalingServerUrl` falls back to `DEFAULT_SIGNALING_SERVER_URL`
   (`src/domain/store.ts`, currently `wss://wewe-api.hub13.xyz`, an instance the project

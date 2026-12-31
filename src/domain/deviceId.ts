@@ -8,15 +8,9 @@ function defaultRandomInt(maxExclusive: number): number {
 }
 
 /**
- * Generates a fresh, opaque device identifier. Not a bearer secret: a
- * Monitor only ever recognizes a deviceId it already authorized (see
- * Store.isListenerAuthorized), which itself requires having connected
- * while invite mode was open at least once — this token's only job is
- * letting the Monitor tell "the same device as before" apart from "a
- * stranger presenting the pairing code for the first time". That's why
- * Math.random (injectable, same pattern as generatePairingCode) is
- * sufficient — unlike the pairing code itself, this isn't the thing
- * standing between a stranger and access.
+ * Generates an opaque identifier, only for telling things apart. Math.random is
+ * guessable, so anything that grants access must come from
+ * `platform/secrets.ts` instead.
  */
 export function generateDeviceId(randomInt: (maxExclusive: number) => number = defaultRandomInt): string {
   let id = '';
@@ -28,7 +22,8 @@ export function generateDeviceId(randomInt: (maxExclusive: number) => number = d
 
 /**
  * Returns this install's persistent device identifier, generating and
- * persisting one on first use. Not tied to any account or PII.
+ * persisting one on first use. Not tied to any account or PII. Only monitors
+ * paired before `PairedMonitor.deviceSecret` existed still know this device by it.
  */
 export async function getOrCreateDeviceId(store: Store): Promise<string> {
   const existing = await store.getSetting(SETTINGS_KEYS.deviceId);
@@ -39,19 +34,24 @@ export async function getOrCreateDeviceId(store: Store): Promise<string> {
 }
 
 /**
- * Returns this Monitor install's persistent, unguessable relay room id,
- * generating and persisting one on first use — the same shape as
- * `getOrCreateDeviceId`, just a different settings key and a different
- * purpose (a room a Monitor always joins directly, never a token proving
- * "the same device as before"). Deliberately independent of `deviceId`:
- * a device could in principle run both a Monitor session and, at some
- * later point, pair as a Parent to a different Monitor — the two
- * identities must never collide.
+ * Returns the secret this install's Monitor room is derived from, making and
+ * persisting one on first use. Whoever holds it can be this Monitor, so it goes
+ * to the relay and nowhere else.
+ *
+ * A Monitor that has none yet may have run a version whose room id alone was
+ * enough to join as it, and so to collect its listeners' ids. They are
+ * forgotten here; a new room means everyone pairs again anyway.
  */
-export async function getOrCreateMonitorRoomId(store: Store): Promise<string> {
-  const existing = await store.getSetting(SETTINGS_KEYS.monitorRoomId);
+export async function getOrCreateMonitorSecret(store: Store, generateSecret: () => Promise<string>): Promise<string> {
+  const existing = await store.getSetting(SETTINGS_KEYS.monitorSecret);
   if (existing) return existing;
-  const id = generateDeviceId();
-  await store.setSetting(SETTINGS_KEYS.monitorRoomId, id);
-  return id;
+  const secret = await generateSecret();
+  await store.forgetListeners();
+  await store.setSetting(SETTINGS_KEYS.monitorSecret, secret);
+  return secret;
+}
+
+/** Whether `id` was derived from a secret (see `platform/secrets.ts`'s `provenId`), unlike a pairing code or an older version's id. */
+export function isProvenId(id: string): boolean {
+  return /^s[0-9a-f]{31}$/.test(id);
 }

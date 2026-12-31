@@ -3,16 +3,17 @@ import type { PairedMonitor, Store } from '../domain/store';
 import { formatTimestamp } from '../domain/timestamp';
 import type { SqlDatabase } from './sql';
 
-const MONITOR_COLUMNS = 'id, label, roomId, addedAt, beepsMuted';
+const MONITOR_COLUMNS = 'id, label, roomId, addedAt, beepsMuted, deviceSecret';
 const EVENT_COLUMNS = 'id, monitorId, kind, occurredAt, detail';
 
 const PUT_MONITOR = `
   INSERT INTO monitors (${MONITOR_COLUMNS})
-  VALUES (?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?)
   ON CONFLICT(id) DO UPDATE SET
     label = excluded.label,
     roomId = excluded.roomId,
-    beepsMuted = excluded.beepsMuted
+    beepsMuted = excluded.beepsMuted,
+    deviceSecret = excluded.deviceSecret
 `;
 
 const DEFAULT_EVENT_LIMIT = 200;
@@ -23,12 +24,14 @@ interface MonitorRow {
   roomId: string;
   addedAt: string;
   beepsMuted: number;
+  deviceSecret: string | null;
 }
 function toMonitor(row: MonitorRow): PairedMonitor {
   // Copied field by field rather than spread: node:sqlite returns
   // null-prototype objects, and this keeps a plain one crossing the boundary.
   const monitor: PairedMonitor = { id: row.id, label: row.label, roomId: row.roomId, addedAt: row.addedAt };
   if (row.beepsMuted) monitor.beepsMuted = true;
+  if (row.deviceSecret !== null) monitor.deviceSecret = row.deviceSecret;
   return monitor;
 }
 
@@ -51,6 +54,9 @@ async function migrateMonitors(db: SqlDatabase): Promise<void> {
   }
   if (!columns.has('beepsMuted')) {
     await db.exec('ALTER TABLE monitors ADD COLUMN beepsMuted INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!columns.has('deviceSecret')) {
+    await db.exec('ALTER TABLE monitors ADD COLUMN deviceSecret TEXT;');
   }
 }
 
@@ -88,7 +94,8 @@ export class SqliteStore implements Store {
         label           TEXT NOT NULL,
         roomId          TEXT NOT NULL,
         addedAt         TEXT NOT NULL,
-        beepsMuted      INTEGER NOT NULL DEFAULT 0
+        beepsMuted      INTEGER NOT NULL DEFAULT 0,
+        deviceSecret    TEXT
       );
       CREATE TABLE IF NOT EXISTS events (
         id          TEXT PRIMARY KEY NOT NULL,
@@ -118,6 +125,7 @@ export class SqliteStore implements Store {
       monitor.roomId,
       monitor.addedAt,
       monitor.beepsMuted ? 1 : 0,
+      monitor.deviceSecret ?? null,
     ]);
   }
 
@@ -177,6 +185,10 @@ export class SqliteStore implements Store {
       'INSERT INTO authorized_listeners (deviceId, addedAt) VALUES (?, ?) ON CONFLICT(deviceId) DO NOTHING',
       [deviceId, formatTimestamp(new Date())],
     );
+  }
+
+  async forgetListeners(): Promise<void> {
+    await this.db.run('DELETE FROM authorized_listeners', []);
   }
 
   async close(): Promise<void> {

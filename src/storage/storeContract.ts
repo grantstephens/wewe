@@ -62,6 +62,15 @@ export function runStoreContract(name: string, newStore: () => Promise<Store>): 
       await expect(store.monitors()).resolves.toEqual([m]);
     });
 
+    test('addMonitor keeps a monitor\'s device secret, and has none for a monitor without one', async () => {
+      const older = monitor('m1', '2026-09-20T08:00:00Z');
+      const m = { ...monitor('m2', '2026-09-21T08:00:00Z'), deviceSecret: 'secret-2' };
+      await store.addMonitor(older);
+      await store.addMonitor(m);
+      await store.addMonitor({ ...m, label: 'Kids room' });
+      await expect(store.monitors()).resolves.toEqual([older, { ...m, label: 'Kids room' }]);
+    });
+
     test('removeMonitor forgets the monitor', async () => {
       await store.addMonitor(monitor('m1', '2026-09-20T08:00:00Z'));
       await store.removeMonitor('m1');
@@ -144,6 +153,14 @@ export function runStoreContract(name: string, newStore: () => Promise<Store>): 
       await store.authorizeListener('dev-1');
       await expect(store.authorizeListener('dev-1')).resolves.toBeUndefined();
       await expect(store.isListenerAuthorized('dev-1')).resolves.toBe(true);
+    });
+
+    test('forgetListeners drops every authorization', async () => {
+      await store.authorizeListener('dev-1');
+      await store.authorizeListener('dev-2');
+      await store.forgetListeners();
+      await expect(store.isListenerAuthorized('dev-1')).resolves.toBe(false);
+      await expect(store.isListenerAuthorized('dev-2')).resolves.toBe(false);
     });
 
     test('authorization is independent per deviceId', async () => {
