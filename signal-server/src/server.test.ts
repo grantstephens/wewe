@@ -769,3 +769,25 @@ describe('hostile clients', () => {
     await attacker.close();
   });
 });
+
+describe('payloads the relay cannot forward', () => {
+  test('a signal nested too deeply to serialize is refused, and the relay carries on', async () => {
+    const server = await startServer();
+    const monitor = await TestClient.connect(server.url);
+    monitor.send({ type: 'join', room: 'r1', role: 'monitor' });
+    await monitor.next(); // joined
+    const parent = await TestClient.connect(server.url);
+    parent.send({ type: 'join', room: 'r1', role: 'parent', deviceId: 'dev-1' });
+    await parent.next(); // joined
+    await parent.next(); // peer-joined
+    await monitor.next(); // peer-joined
+
+    const depth = 30_000;
+    parent.sendRaw(`{"type":"signal","payload":${'['.repeat(depth)}${']'.repeat(depth)}}`);
+    await expect(parent.next()).resolves.toEqual({ type: 'error', message: 'invalid-message' });
+
+    await expect(monitor.next()).resolves.toEqual({ type: 'peer-left', deviceId: 'dev-1' });
+    await monitor.close();
+    await server.close();
+  });
+});

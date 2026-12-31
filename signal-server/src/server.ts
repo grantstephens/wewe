@@ -93,6 +93,19 @@ function closeWithError(socket: WebSocket, message: ErrorReason): void {
   socket.close();
 }
 
+/**
+ * Passes a signal on. `JSON.parse` accepts deeper nesting than
+ * `JSON.stringify` can write back, and an exception escaping a socket handler
+ * would end the process, so a payload that cannot be written is refused.
+ */
+function forward(sender: WebSocket, target: WebSocket, message: ServerMessage): void {
+  try {
+    send(target, message);
+  } catch {
+    closeWithError(sender, 'invalid-message');
+  }
+}
+
 /** A fixed-window join-attempt counter per remote address. Resets once `windowMs` has elapsed since the window started. */
 class JoinRateLimiter {
   private readonly windows = new Map<string, { count: number; windowStartMs: number }>();
@@ -371,14 +384,14 @@ export function attachSignalingServer(wss: WebSocketServer, options: SignalingSe
         }
         const target = room.parents.get(parsed.to);
         if (target !== undefined) {
-          send(target, { type: 'signal', payload: parsed.payload });
+          forward(socket, target, { type: 'signal', payload: parsed.payload });
         }
         return;
       }
 
       // joinedRole === 'parent': the only possible recipient is the Monitor.
       if (room.monitor !== undefined) {
-        send(room.monitor, { type: 'signal', payload: parsed.payload, from: joinedDeviceId as string });
+        forward(socket, room.monitor, { type: 'signal', payload: parsed.payload, from: joinedDeviceId as string });
       }
     });
 
