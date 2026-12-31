@@ -121,8 +121,10 @@ export function MonitorScreen({ navigation }: Props) {
   }, [inviteExpiresAt]);
 
   React.useEffect(() => {
-    if (levelDb === null) return;
-    const open = gateRef.current.push(levelDb, Date.now());
+    // No level means nothing can judge the room, as when expo-audio pauses
+    // its recorder in the background. Closed would then stay closed through
+    // anything, so stream until there is a level again.
+    const open = levelDb === null || gateRef.current.push(levelDb, Date.now());
     setGateOpen(open);
     sessionRef.current?.setGateOpen(open);
   }, [levelDb]);
