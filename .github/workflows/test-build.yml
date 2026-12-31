@@ -1,0 +1,47 @@
+# Throwaway branch: an installable build of main for testing on a phone.
+# Debug-signed under its own application id, so it installs beside the
+# released app. Never a release.
+name: Test build
+
+on:
+  push:
+    branches: ['test-build']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.16.0'
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Give the test build its own identity
+        run: |
+          jq '.expo.name = "wewe test" | .expo.android.package = "xyz.hub13.wewe.test"' app.json > app.tmp
+          mv app.tmp app.json
+      - run: npx expo prebuild --platform android --no-install
+      - working-directory: android
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=armeabi-v7a,arm64-v8a
+      - name: Check what was built
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          cp android/app/build/outputs/apk/release/app-release.apk wewe-test.apk
+          "$BUILD_TOOLS/aapt" dump badging wewe-test.apk | grep -E "^package|application-label:|native-code|sdkVersion"
+          "$BUILD_TOOLS/apksigner" verify --print-certs wewe-test.apk | head -3
+          unzip -l wewe-test.apk | grep index.android.bundle
+          ls -l wewe-test.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          path: wewe-test.apk
+          archive: false
+          retention-days: 30
