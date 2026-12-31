@@ -75,7 +75,7 @@ async def to_code(config):
     add_idf_component(name="espressif/esp_websocket_client", ref="~1.4.0")
     include_builtin_idf_component("json")
 
-    # wewe_storage.c's persistent room id + authorized-listener list.
+    # wewe_storage.c's persistent Monitor secret + authorized-listener list.
     include_builtin_idf_component("nvs_flash")
 
     # I2S PDM RX mic capture (wewe_mic.c) — also excluded by default.

@@ -98,7 +98,6 @@ struct Listener {
 };
 
 struct RuntimeState {
-  char room_id[WEWE_ID_HEX_LEN + 1] = {};
   Listener listeners[MAX_LISTENERS];
   wewe_invite_mode_t invite_mode = {};
   char current_code[7] = {};  // 6 digits + null; empty string = no active code
@@ -670,12 +669,6 @@ void WeweMonitor::setup() {
   // Screen starts "on" for the initial timeout window from boot.
   g_state.last_activity_ms = esp_timer_get_time() / 1000;
 
-  if (wewe_storage_get_or_create_room_id(g_state.room_id, sizeof(g_state.room_id)) != 0) {
-    ESP_LOGE(TAG, "Failed to get/create persistent room id");
-    this->mark_failed();
-    return;
-  }
-
   if (wewe_mic_init(8000, this->clk_pin_, this->din_pin_) != 0) {
     ESP_LOGE(TAG, "wewe_mic_init failed — no audio will be captured");
   } else {
@@ -715,13 +708,21 @@ void WeweMonitor::start_signaling_() {
   callbacks.on_error = on_error;
   callbacks.ctx = this;
 
-  if (wewe_signaling_start(this->signal_url_.c_str(), g_state.room_id, &callbacks) != 0) {
+  // Here rather than in setup(): a new secret needs WiFi up, see wewe_storage.h.
+  wewe_identity_t identity;
+  if (wewe_storage_get_or_create_identity(&identity) != 0) {
+    ESP_LOGE(TAG, "No Monitor identity, so nothing can connect");
+    this->mark_failed();
+    return;
+  }
+
+  if (wewe_signaling_start(this->signal_url_.c_str(), identity.room_id, identity.secret, &callbacks) != 0) {
     ESP_LOGE(TAG, "wewe_signaling_start failed");
     this->mark_failed();
     return;
   }
 
-  ESP_LOGCONFIG(TAG, "Signaling started via %s, room %.8s...", this->signal_url_.c_str(), g_state.room_id);
+  ESP_LOGCONFIG(TAG, "Signaling started via %s, room %.8s...", this->signal_url_.c_str(), identity.room_id);
   // Pairing mode arms itself from on_joined, once the connection is
   // actually confirmed up — not eagerly here (wewe_signaling_start only
   // kicks off an async connection; sending before it's truly open hit
@@ -731,7 +732,6 @@ void WeweMonitor::start_signaling_() {
 void WeweMonitor::dump_config() {
   ESP_LOGCONFIG(TAG, "wewe Monitor");
   ESP_LOGCONFIG(TAG, "  Signal URL: %s", this->signal_url_.c_str());
-  ESP_LOGCONFIG(TAG, "  Room id: %.8s...", g_state.room_id);
 }
 
 }  // namespace wewe_monitor

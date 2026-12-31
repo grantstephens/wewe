@@ -82,6 +82,16 @@ an `interval:` or a `text_sensor:` template can surface
 supports, the same way `core2-spike/spike.yaml`'s display lambda does for
 its screen.
 
+### Updating from firmware without a Monitor secret
+
+The board keeps a secret that proves to the relay it is this Monitor, so a
+phone that was once paired cannot pose as it. Older firmware has none. The
+first boot after updating creates one and forgets every paired phone, so each
+phone has to pair again, once. In the app, remove the old entry first.
+
+The secret sits unencrypted in flash, like the WiFi password: erase the flash
+before giving the board away.
+
 ## Config reference
 
 | Key | Required | Default | Notes |

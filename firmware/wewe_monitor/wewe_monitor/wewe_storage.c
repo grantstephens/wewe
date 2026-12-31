@@ -5,14 +5,18 @@
 
 #include "esp_log.h"
 #include "esp_random.h"
+#include "mbedtls/sha256.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "wewe_storage";
 static const char *NVS_NAMESPACE = "wewe";
-static const char *KEY_ROOM_ID = "room_id";
+static const char *KEY_SECRET = "secret";
+/* Written by firmware from before the secret. */
+static const char *KEY_OLD_ROOM_ID = "room_id";
 
-#define MAX_AUTHORIZED 8
+/* A phone has a new device id each time it pairs, so this is pairings, not phones. */
+#define MAX_AUTHORIZED 32
 
 static void ensure_nvs_init(void) {
     static bool done = false;
@@ -31,18 +35,42 @@ static void ensure_nvs_init(void) {
     done = true;
 }
 
-static void random_hex_id(char *out) {
-    uint8_t bytes[WEWE_ID_HEX_LEN / 2];
-    esp_fill_random(bytes, sizeof(bytes));
-    for (size_t i = 0; i < sizeof(bytes); i++) {
+/* out must hold 2 * len + 1 bytes. */
+static void to_hex(const uint8_t *bytes, size_t len, char *out) {
+    for (size_t i = 0; i < len; i++) {
         snprintf(out + i * 2, 3, "%02x", bytes[i]);
     }
 }
 
-int wewe_storage_get_or_create_room_id(char *out, size_t out_size) {
-    if (out == NULL || out_size < (size_t)WEWE_ID_HEX_LEN + 1) {
+static int derive_room_id(wewe_identity_t *identity) {
+    uint8_t digest[32];
+    if (mbedtls_sha256((const unsigned char *)identity->secret, WEWE_SECRET_HEX_LEN, digest, 0) != 0) {
         return -1;
     }
+    char hex[sizeof(digest) * 2 + 1];
+    to_hex(digest, sizeof(digest), hex);
+    snprintf(identity->room_id, sizeof(identity->room_id), "s%.*s", WEWE_ID_HEX_LEN - 1, hex);
+    return 0;
+}
+
+static esp_err_t create_secret(nvs_handle_t handle, char *out) {
+    uint8_t bytes[WEWE_SECRET_HEX_LEN / 2];
+    esp_fill_random(bytes, sizeof(bytes));
+    to_hex(bytes, sizeof(bytes), out);
+
+    /* Before the secret is stored, so that losing power here just repeats this. */
+    for (int i = 0; i < MAX_AUTHORIZED; i++) {
+        char key[8];
+        snprintf(key, sizeof(key), "auth%d", i);
+        nvs_erase_key(handle, key);
+    }
+    nvs_erase_key(handle, KEY_OLD_ROOM_ID);
+
+    esp_err_t err = nvs_set_str(handle, KEY_SECRET, out);
+    return err == ESP_OK ? nvs_commit(handle) : err;
+}
+
+int wewe_storage_get_or_create_identity(wewe_identity_t *out) {
     ensure_nvs_init();
 
     nvs_handle_t handle;
@@ -51,24 +79,21 @@ int wewe_storage_get_or_create_room_id(char *out, size_t out_size) {
         return -1;
     }
 
-    size_t len = out_size;
-    esp_err_t err = nvs_get_str(handle, KEY_ROOM_ID, out, &len);
-    if (err == ESP_OK && len == (size_t)WEWE_ID_HEX_LEN + 1) {
-        nvs_close(handle);
-        return 0;
-    }
-
-    random_hex_id(out);
-    out[WEWE_ID_HEX_LEN] = '\0';
-    err = nvs_set_str(handle, KEY_ROOM_ID, out);
-    if (err == ESP_OK) {
-        nvs_commit(handle);
-        ESP_LOGI(TAG, "Generated fresh persistent room id");
-    } else {
-        ESP_LOGE(TAG, "nvs_set_str(room_id) failed: %d", err);
+    size_t len = sizeof(out->secret);
+    esp_err_t err = nvs_get_str(handle, KEY_SECRET, out->secret, &len);
+    /* Only when there is none: replacing one that failed to read would unpair every phone. */
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        err = create_secret(handle, out->secret);
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "New Monitor identity: phones paired with older firmware must pair again");
+        }
     }
     nvs_close(handle);
-    return err == ESP_OK ? 0 : -1;
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Reading or storing the Monitor secret failed: %d", err);
+        return -1;
+    }
+    return derive_room_id(out);
 }
 
 bool wewe_storage_is_listener_authorized(const char *device_id) {
@@ -125,9 +150,8 @@ int wewe_storage_authorize_listener(const char *device_id) {
         }
     }
     if (free_slot < 0) {
-        /* No LRU eviction: MAX_AUTHORIZED (8) comfortably exceeds any
-         * realistic household's simultaneous+remembered listener count for
-         * this spike; revisit if that assumption ever breaks. */
+        /* No LRU eviction: MAX_AUTHORIZED comfortably exceeds how often any
+         * realistic household pairs; revisit if that assumption ever breaks. */
         ESP_LOGW(TAG, "Authorized-listener list full, refusing new entry");
         nvs_close(handle);
         return -1;

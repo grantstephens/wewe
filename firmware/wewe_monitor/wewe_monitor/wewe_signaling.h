@@ -44,8 +44,8 @@ typedef struct {
     void *ctx;
 } wewe_signaling_callbacks_t;
 
-/* Connects and joins `room` (this install's persistent room id) as role "monitor". */
-int wewe_signaling_start(const char *signal_url, const char *room, const wewe_signaling_callbacks_t *callbacks);
+/* Connects and joins `room` (this install's persistent room id) as role "monitor", proving it with the `secret` it was derived from. */
+int wewe_signaling_start(const char *signal_url, const char *room, const char *secret, const wewe_signaling_callbacks_t *callbacks);
 
 /* Registers `alias` (the displayed pairing code) as a relay alias for this room. */
 void wewe_signaling_set_alias(const char *alias);

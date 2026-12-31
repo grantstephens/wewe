@@ -16,6 +16,7 @@ static const char *TAG = "wewe_signaling";
 static struct {
     esp_websocket_client_handle_t ws;
     char room[64];
+    char secret[65];
     wewe_signaling_callbacks_t callbacks;
     /* Re-sent on reconnect — see the WEBSOCKET_EVENT_CONNECTED handler's
      * comment for why this specifically must be re-registered, not just
@@ -65,6 +66,7 @@ static void send_join(void) {
     cJSON_AddStringToObject(json, "type", "join");
     cJSON_AddStringToObject(json, "room", g_sig.room);
     cJSON_AddStringToObject(json, "role", "monitor");
+    cJSON_AddStringToObject(json, "secret", g_sig.secret);
     send_json(json);
     cJSON_Delete(json);
 }
@@ -215,13 +217,14 @@ static void ws_event_handler(void *ctx, esp_event_base_t base, int32_t event_id,
     }
 }
 
-int wewe_signaling_start(const char *signal_url, const char *room, const wewe_signaling_callbacks_t *callbacks) {
-    if (signal_url == NULL || room == NULL || callbacks == NULL) {
+int wewe_signaling_start(const char *signal_url, const char *room, const char *secret, const wewe_signaling_callbacks_t *callbacks) {
+    if (signal_url == NULL || room == NULL || secret == NULL || callbacks == NULL) {
         return -1;
     }
     memset(&g_sig, 0, sizeof(g_sig));
     g_sig.callbacks = *callbacks;
     strncpy(g_sig.room, room, sizeof(g_sig.room) - 1);
+    strncpy(g_sig.secret, secret, sizeof(g_sig.secret) - 1);
 
     esp_websocket_client_config_t ws_cfg = {
         .uri = signal_url,

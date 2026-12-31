@@ -9,18 +9,31 @@ extern "C" {
 
 /*
  * NVS-backed persistence, mirroring src/domain/deviceId.ts's
- * getOrCreateMonitorRoomId and the Store.isListenerAuthorized/
+ * getOrCreateMonitorSecret and the Store.isListenerAuthorized/
  * authorizeListener pair this project's phone app already has (see
  * docs/superpowers/specs/2026-09-24-multi-listener-invite-gated-pairing-design.md).
- * Room id and device ids are 32 lowercase hex chars (16 random bytes),
- * matching generateDeviceId()'s shape exactly — an already-paired phone's
- * deviceId must compare byte-for-byte equal against what's stored here.
+ * Room id and device ids are 32 chars: 's' and 31 hex digits when derived from
+ * a secret ("Proven ids" in signal-server/README.md), plain hex from older phones.
  */
 
 #define WEWE_ID_HEX_LEN 32 /* not including the null terminator */
+#define WEWE_SECRET_HEX_LEN 64 /* not including the null terminator */
 
-/* out must be at least WEWE_ID_HEX_LEN+1 bytes. Generates and persists one on first call. */
-int wewe_storage_get_or_create_room_id(char *out, size_t out_size);
+/* Whoever has `secret` can be this Monitor: it goes to the relay only, never to a log or a peer. */
+typedef struct {
+    char secret[WEWE_SECRET_HEX_LEN + 1];
+    char room_id[WEWE_ID_HEX_LEN + 1];
+} wewe_identity_t;
+
+/*
+ * Generates and persists the secret on first call. Call only once WiFi is up:
+ * the hardware random number generator is not truly random until the radio runs.
+ *
+ * Firmware from before the secret let anyone who knew the room id join as this
+ * Monitor, and so collect its listeners' ids, so the first call also forgets
+ * every authorized listener. The room is new, so they pair again regardless.
+ */
+int wewe_storage_get_or_create_identity(wewe_identity_t *out);
 
 bool wewe_storage_is_listener_authorized(const char *device_id);
 
